@@ -26,11 +26,11 @@ export async function GET(_request: Request, context: RouteContext) {
 
 export async function PUT(request: Request, context: RouteContext) {
   try {
-    await requireAdmin("customers:write", request);
+    const admin = await requireAdmin("customers:write", request);
     const { id } = await context.params;
     const body = await request.json();
     const parsed = adminCustomerStatusSchema.parse(body);
-    await updateCustomerStatus(id, parsed.isActive);
+    await updateCustomerStatus(id, parsed.isActive, { uid: admin.uid, role: admin.role });
     const customer = await getCustomerDetail(id);
     return NextResponse.json({ customer });
   } catch (error) {
@@ -42,7 +42,7 @@ export async function DELETE(request: Request, context: RouteContext) {
   try {
     const admin = await requireAdmin("customers:write", request);
     const { id } = await context.params;
-    await eraseCustomer(id);
+    await eraseCustomer(id, { uid: admin.uid, role: admin.role });
     await logAuditEvent({
       action: "customer.erased",
       actorId: admin.uid,

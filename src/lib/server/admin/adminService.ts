@@ -64,4 +64,35 @@ export async function updateAdminProfile(
   return pg.updateAdminProfileRecord(uid, patch);
 }
 
+/**
+ * Permanently deletes an admin record, revoking their admin access.
+ * The underlying user account is preserved — they remain a regular customer.
+ * Guards: cannot delete yourself, cannot delete the last active Super Admin.
+ */
+export async function deleteAdminProfile(
+  uid: string,
+  actor: { uid: string; role: string },
+): Promise<void> {
+  if (actor.uid === uid) {
+    throw new Error("You cannot delete your own admin account");
+  }
+
+  const target = await pg.getAdminRecord(uid);
+  if (!target) {
+    throw new Error("Admin not found");
+  }
+
+  if (target.role === "super_admin") {
+    if (actor.role !== "super_admin") {
+      throw new Error("Only a Super Admin can delete another Super Admin");
+    }
+    const superCount = await pg.countActiveSuperAdmins();
+    if (superCount <= 1) {
+      throw new Error("Cannot delete the last active Super Admin");
+    }
+  }
+
+  await pg.deleteAdminRecord(uid);
+}
+
 export type { AdminRole };

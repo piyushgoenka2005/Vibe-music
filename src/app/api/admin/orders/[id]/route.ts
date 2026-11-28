@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireAdmin, adminErrorResponse } from "@/lib/auth/require-admin";
 import { getOrderById } from "@/lib/server/orderService";
-import { updateOrderStatus, addOrderNote, getOrderTimeline } from "@/lib/server/adminOrderService";
+import {
+  updateOrderAdmin,
+  deleteOrderAdmin,
+  getOrderTimeline,
+} from "@/lib/server/adminOrderService";
 import { initiateOrderRefund } from "@/lib/server/razorpayRefundService";
-import { adminOrderStatusSchema, adminNoteSchema } from "@/lib/validations/admin";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -27,40 +30,49 @@ export async function PUT(request: Request, context: RouteContext) {
     const { id } = await context.params;
     const body = await request.json();
 
-    // Status update takes priority when both status and note are present
-    // (admin UI always sends both together).
-    if (body.status !== undefined && body.status !== null && body.status !== "") {
-      const parsed = adminOrderStatusSchema.parse(body);
-      const permission = parsed.status === "refunded" ? "orders:refund" : "orders:write";
-      const admin = await requireAdmin(permission, request);
+    const permission = body.status === "refunded" ? "orders:refund" : "orders:write";
+    const admin = await requireAdmin(permission, request);
+
+    // If status is refunded on a paid Razorpay order, trigger gateway refund
+    if (body.status === "refunded") {
       const existing = await getOrderById(id);
-      if (
-        parsed.status === "refunded" &&
-        existing?.paymentStatus === "paid" &&
-        existing.razorpayPaymentId
-      ) {
+      if (existing?.paymentStatus === "paid" && existing.razorpayPaymentId) {
         await initiateOrderRefund({
           orderId: id,
           actorEmail: admin.email,
-          note: parsed.note,
+          note: body.note,
           request,
         });
         const order = await getOrderById(id);
         return NextResponse.json({ order, refundedViaRazorpay: true });
       }
-      const order = await updateOrderStatus(id, parsed.status, admin.email, parsed.note);
-      return NextResponse.json({ order });
     }
 
-    if (body.note) {
-      const admin = await requireAdmin("orders:write", request);
-      const parsed = adminNoteSchema.parse(body);
-      await addOrderNote(id, parsed.note, admin.email);
-      const order = await getOrderById(id);
-      return NextResponse.json({ order });
-    }
+    const order = await updateOrderAdmin(
+      id,
+      {
+        status: body.status || undefined,
+        paymentStatus: body.paymentStatus || undefined,
+        customerName: body.customerName,
+        customerPhone: body.customerPhone,
+        shippingAddress: body.shippingAddress,
+        note: body.note,
+      },
+      { email: admin.email, role: admin.role },
+    );
 
-    return NextResponse.json({ error: "Provide a status and/or note to update." }, { status: 400 });
+    return NextResponse.json({ order });
+  } catch (error) {
+    return adminErrorResponse(error);
+  }
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  try {
+    const admin = await requireAdmin("orders:write", request);
+    const { id } = await context.params;
+    const result = await deleteOrderAdmin(id, { email: admin.email, role: admin.role });
+    return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     return adminErrorResponse(error);
   }

@@ -4,6 +4,7 @@ import {
   countActiveSuperAdmins,
   getAdminRecord,
   updateAdminProfile,
+  deleteAdminProfile,
 } from "@/lib/server/adminService";
 import { updateUserPassword } from "@/lib/server/userService";
 import { adminUserUpdateSchema } from "@/lib/validations/wrFeatures";
@@ -39,7 +40,7 @@ export async function PUT(request: Request, context: RouteContext) {
     if (uid === session.uid && parsed.isActive === false) {
       return NextResponse.json(
         { error: "You cannot deactivate your own account" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -50,22 +51,21 @@ export async function PUT(request: Request, context: RouteContext) {
     ) {
       return NextResponse.json(
         { error: "Only a Super Admin can promote another Super Admin" },
-        { status: 403 }
+        { status: 403 },
       );
     }
 
     const demotingSuperAdmin =
       current.role === "super_admin" &&
       current.isActive &&
-      ((parsed.isActive === false) ||
-        (parsed.role !== undefined && parsed.role !== "super_admin"));
+      (parsed.isActive === false || (parsed.role !== undefined && parsed.role !== "super_admin"));
 
     if (demotingSuperAdmin) {
       const superCount = await countActiveSuperAdmins();
       if (superCount <= 1) {
         return NextResponse.json(
           { error: "Cannot remove or demote the last active Super Admin" },
-          { status: 400 }
+          { status: 400 },
         );
       }
     }
@@ -81,6 +81,17 @@ export async function PUT(request: Request, context: RouteContext) {
       admin,
       passwordUpdated: Boolean(password),
     });
+  } catch (error) {
+    return adminErrorResponse(error);
+  }
+}
+
+export async function DELETE(_request: Request, context: RouteContext) {
+  try {
+    const session = await requireAdmin("admins:write", _request);
+    const { uid } = await context.params;
+    await deleteAdminProfile(uid, { uid: session.uid, role: session.role });
+    return NextResponse.json({ ok: true, deleted: uid });
   } catch (error) {
     return adminErrorResponse(error);
   }

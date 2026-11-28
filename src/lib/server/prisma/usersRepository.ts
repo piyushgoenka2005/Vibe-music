@@ -301,6 +301,15 @@ export async function countActiveSuperAdmins(): Promise<number> {
   });
 }
 
+/**
+ * Permanently removes an admin record (demotes them to a regular user).
+ * Does NOT delete the underlying user account — the person can still sign in
+ * to the storefront. This just revokes admin access.
+ */
+export async function deleteAdminRecord(uid: string): Promise<void> {
+  await prisma.admin.delete({ where: { uid } });
+}
+
 export async function updateUserActiveStatus(uid: string, isActive: boolean): Promise<void> {
   await prisma.user.update({
     where: { id: uid },

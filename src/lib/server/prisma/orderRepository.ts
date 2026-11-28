@@ -194,6 +194,10 @@ function orderPatchToPrisma(patch: Partial<Order>): Prisma.OrderUpdateManyMutati
   if (patch.status) data.status = patch.status;
   if (patch.paymentStatus) data.paymentStatus = patch.paymentStatus;
   if (patch.inventoryStatus) data.inventoryStatus = patch.inventoryStatus;
+  if (patch.customerName !== undefined) data.customerName = patch.customerName ?? null;
+  if (patch.customerPhone !== undefined) data.customerPhone = patch.customerPhone ?? null;
+  if (patch.shippingAddress !== undefined)
+    data.shippingAddress = asJsonValue(patch.shippingAddress);
   if (patch.razorpayPaymentId !== undefined)
     data.razorpayPaymentId = patch.razorpayPaymentId ?? null;
   if (patch.razorpayOrderId !== undefined) data.razorpayOrderId = patch.razorpayOrderId ?? null;
@@ -290,7 +294,11 @@ const ORDER_PAGE_ORDER_BY = [
 
 export async function listOrdersPaginated(options: {
   status?: string;
+  paymentStatus?: string;
   search?: string;
+  from?: string;
+  to?: string;
+  isTest?: boolean;
   limit?: number;
   cursor?: string;
   offset?: number;
@@ -300,16 +308,55 @@ export async function listOrdersPaginated(options: {
 
   const where: Prisma.OrderWhereInput = {
     ...(options.status ? { status: options.status } : {}),
-    ...(search
-      ? {
-          OR: [
-            { id: { contains: search, mode: "insensitive" } },
-            { email: { contains: search, mode: "insensitive" } },
-            { customerName: { contains: search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(options.paymentStatus ? { paymentStatus: options.paymentStatus } : {}),
   };
+
+  const andConditions: Prisma.OrderWhereInput[] = [];
+
+  if (search) {
+    andConditions.push({
+      OR: [
+        { id: { contains: search, mode: "insensitive" } },
+        { email: { contains: search, mode: "insensitive" } },
+        { customerName: { contains: search, mode: "insensitive" } },
+        { customerPhone: { contains: search, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (options.isTest) {
+    andConditions.push({
+      OR: [
+        { email: { contains: "@vibemusic.test", mode: "insensitive" } },
+        { email: { contains: ".test", mode: "insensitive" } },
+        { email: { startsWith: "monitor-", mode: "insensitive" } },
+        { email: { startsWith: "e2e-", mode: "insensitive" } },
+        { customerName: { contains: "test", mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (options.from || options.to) {
+    const fromIso = options.from
+      ? options.from.length === 10
+        ? `${options.from}T00:00:00.000Z`
+        : options.from
+      : undefined;
+    const toIso = options.to
+      ? options.to.length === 10
+        ? `${options.to}T23:59:59.999Z`
+        : options.to
+      : undefined;
+
+    where.createdAt = {
+      ...(fromIso ? { gte: fromIso } : {}),
+      ...(toIso ? { lte: toIso } : {}),
+    };
+  }
+
+  if (andConditions.length > 0) {
+    where.AND = andConditions;
+  }
 
   const rows = await prisma.order.findMany({
     where,

@@ -29,6 +29,8 @@ async function fetchCustomers(params: { search: string; cursor?: string }, signa
       email: string;
       displayName: string;
       isActive: boolean;
+      isAdmin?: boolean;
+      adminRole?: string | null;
       orderCount: number;
       totalSpent: number;
       createdAt: string;
@@ -38,7 +40,15 @@ async function fetchCustomers(params: { search: string; cursor?: string }, signa
   }>(`/api/admin/customers?${sp}`, { signal });
 }
 
-function CustomersContent({ canWrite }: { canWrite: boolean }) {
+function CustomersContent({
+  canWrite,
+  currentUid,
+  currentRole,
+}: {
+  canWrite: boolean;
+  currentUid?: string;
+  currentRole?: string;
+}) {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const initialSearch = searchParams.get("search")?.trim() ?? "";
@@ -126,6 +136,8 @@ function CustomersContent({ canWrite }: { canWrite: boolean }) {
         totalSpent: number;
         createdAt: string;
         isActive: boolean;
+        isAdmin?: boolean;
+        adminRole?: string | null;
         orders?: Array<{
           id: string;
           total: number;
@@ -192,7 +204,21 @@ function CustomersContent({ canWrite }: { canWrite: boolean }) {
                         }}
                         style={{ cursor: "pointer" }}
                       >
-                        <td>{c.displayName || "—"}</td>
+                        <td>
+                          {c.displayName || "—"}
+                          {c.isAdmin ? (
+                            <span
+                              className="admin-badge admin-badge--neutral"
+                              style={{
+                                marginLeft: "0.5rem",
+                                fontSize: "0.7rem",
+                                padding: "0.15rem 0.4rem",
+                              }}
+                            >
+                              Admin
+                            </span>
+                          ) : null}
+                        </td>
                         <td>{c.email}</td>
                         <td>{c.orderCount}</td>
                         <td>{formatCurrency(c.totalSpent)}</td>
@@ -238,7 +264,19 @@ function CustomersContent({ canWrite }: { canWrite: boolean }) {
             ) : (
               <>
                 <p>
-                  <strong>{customer.displayName}</strong>
+                  <strong>{customer.displayName || "—"}</strong>
+                  {customer.isAdmin ? (
+                    <span
+                      className="admin-badge admin-badge--neutral"
+                      style={{
+                        marginLeft: "0.5rem",
+                        fontSize: "0.75rem",
+                        padding: "0.15rem 0.45rem",
+                      }}
+                    >
+                      Admin{customer.adminRole ? ` (${customer.adminRole})` : ""}
+                    </span>
+                  ) : null}
                 </p>
                 <p>{customer.email}</p>
                 <p>
@@ -264,7 +302,15 @@ function CustomersContent({ canWrite }: { canWrite: boolean }) {
                           ? "admin-btn admin-btn--secondary"
                           : "admin-btn admin-btn--primary"
                       }
-                      disabled={statusMutation.isPending}
+                      disabled={
+                        statusMutation.isPending ||
+                        (customer.uid === currentUid && customer.isActive)
+                      }
+                      title={
+                        customer.uid === currentUid && customer.isActive
+                          ? "You cannot deactivate your own account"
+                          : undefined
+                      }
                       onClick={() => statusMutation.mutate(!customer.isActive)}
                     >
                       {statusMutation.isPending
@@ -276,13 +322,29 @@ function CustomersContent({ canWrite }: { canWrite: boolean }) {
                     <button
                       type="button"
                       className="admin-btn admin-btn--danger"
-                      disabled={eraseMutation.isPending}
+                      disabled={
+                        eraseMutation.isPending ||
+                        customer.uid === currentUid ||
+                        Boolean(
+                          customer.isAdmin &&
+                          customer.adminRole === "super_admin" &&
+                          currentRole !== "super_admin",
+                        )
+                      }
+                      title={
+                        customer.uid === currentUid
+                          ? "You cannot erase your own account"
+                          : customer.isAdmin &&
+                              customer.adminRole === "super_admin" &&
+                              currentRole !== "super_admin"
+                            ? "Only a Super Admin can erase a Super Admin account"
+                            : undefined
+                      }
                       onClick={() => {
-                        if (
-                          window.confirm(
-                            `Permanently erase ${customer.email}? Orders stay for records but personal data is redacted.`,
-                          )
-                        ) {
+                        const confirmMsg = customer.isAdmin
+                          ? `Permanently erase ${customer.email}? This account has administrative privileges (${customer.adminRole || "admin"}) which will also be permanently revoked and erased. Orders stay for records but personal data is redacted.`
+                          : `Permanently erase ${customer.email}? Orders stay for records but personal data is redacted.`;
+                        if (window.confirm(confirmMsg)) {
                           eraseMutation.mutate(selectedId!);
                         }
                       }}
@@ -371,6 +433,8 @@ export default function AdminCustomersPage() {
                 admin.role === "super_admin" ||
                 (admin.permissions ?? []).includes("customers:write")
               }
+              currentUid={admin.uid}
+              currentRole={admin.role}
             />
           </Suspense>
         </AdminShell>

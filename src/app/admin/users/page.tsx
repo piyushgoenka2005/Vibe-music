@@ -37,6 +37,7 @@ function UsersContent({ canInvite, currentUid }: { canInvite: boolean; currentUi
   const [inviteSuccess, setInviteSuccess] = useState<string | null>(null);
   const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["admin-users"],
@@ -113,6 +114,20 @@ function UsersContent({ canInvite, currentUid }: { canInvite: boolean; currentUi
     },
     onError: (error) => {
       setInviteError(error instanceof Error ? error.message : "Invite failed");
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!selected) return;
+      return adminMutateJson<{ ok: boolean }>(`/api/admin/admins/${selected.uid}`, {
+        method: "DELETE",
+      });
+    },
+    onSuccess: () => {
+      setSelected(null);
+      setDeleteConfirm(false);
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
     },
   });
 
@@ -289,6 +304,8 @@ function UsersContent({ canInvite, currentUid }: { canInvite: boolean; currentUi
                         });
                         setShowResetPassword(false);
                         updateMutation.reset();
+                        setDeleteConfirm(false);
+                        deleteMutation.reset();
                       }}
                     >
                       <td>
@@ -437,6 +454,69 @@ function UsersContent({ canInvite, currentUid }: { canInvite: boolean; currentUi
                 >
                   {updateMutation.isPending ? "Saving…" : "Save changes"}
                 </button>
+
+                {/* Delete admin */}
+                {selected.uid !== currentUid ? (
+                  <div
+                    style={{
+                      marginTop: "1.5rem",
+                      borderTop: "1px solid var(--admin-border)",
+                      paddingTop: "1rem",
+                    }}
+                  >
+                    {!deleteConfirm ? (
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--danger"
+                        onClick={() => setDeleteConfirm(true)}
+                      >
+                        Delete admin
+                      </button>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                        <p
+                          style={{ margin: 0, color: "var(--admin-danger)", fontSize: "0.875rem" }}
+                        >
+                          Remove <strong>{selected.displayName}</strong> as an admin? Their
+                          storefront account is kept.
+                        </p>
+                        {deleteMutation.isError ? (
+                          <p
+                            style={{
+                              margin: 0,
+                              color: "var(--admin-danger)",
+                              fontSize: "0.875rem",
+                            }}
+                          >
+                            {deleteMutation.error instanceof Error
+                              ? deleteMutation.error.message
+                              : "Delete failed"}
+                          </p>
+                        ) : null}
+                        <div style={{ display: "flex", gap: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn--danger"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => deleteMutation.mutate()}
+                          >
+                            {deleteMutation.isPending ? "Deleting…" : "Yes, delete admin"}
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn"
+                            onClick={() => {
+                              setDeleteConfirm(false);
+                              deleteMutation.reset();
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </>
             )}
           </div>

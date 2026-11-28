@@ -7,20 +7,15 @@ import { verifyInvoiceAccessToken } from "@/lib/security/invoiceAccessToken";
 import type { Order } from "@/types/order";
 import { isInvoiceAvailable } from "@/features/invoice/utils/invoice-utils";
 
-export type InvoiceOrderErrorCode =
-  | "not_found"
-  | "unauthorized"
-  | "not_available"
-  | "missing_data";
+export type InvoiceOrderErrorCode = "not_found" | "unauthorized" | "not_available" | "missing_data";
 
 export type InvoiceOrderResult =
-  | { ok: true; order: Order }
-  | { ok: false; code: InvoiceOrderErrorCode; message: string };
+  { ok: true; order: Order } | { ok: false; code: InvoiceOrderErrorCode; message: string };
 
 export async function resolveInvoiceOrder(
   orderId: string,
   email?: string,
-  token?: string
+  token?: string,
 ): Promise<InvoiceOrderResult> {
   const normalizedEmail = email?.trim().toLowerCase();
 
@@ -63,6 +58,8 @@ export async function resolveInvoiceOrder(
     if (!adminSession) {
       return { ok: false, code: "not_found", message: "Order not found" };
     }
+    // Admins can preview invoices for any order regardless of payment status.
+    return { ok: true, order };
   }
 
   return validateInvoiceOrder(order);

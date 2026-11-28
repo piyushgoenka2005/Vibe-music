@@ -33,6 +33,7 @@ async function fetchOrders(
     paymentStatus?: string;
     from?: string;
     to?: string;
+    isTest?: boolean;
     cursor?: string;
   },
   signal?: AbortSignal,
@@ -43,12 +44,52 @@ async function fetchOrders(
   if (params.paymentStatus) sp.set("paymentStatus", params.paymentStatus);
   if (params.from) sp.set("from", params.from);
   if (params.to) sp.set("to", params.to);
+  if (params.isTest) sp.set("isTest", "true");
   if (params.cursor) sp.set("cursor", params.cursor);
   return adminFetchJson<{
     orders: Order[];
     hasMore: boolean;
     nextCursor?: string;
   }>(`/api/admin/orders?${sp}`, { signal });
+}
+
+function checkIsTestOrder(o: {
+  email?: string | null;
+  customerName?: string | null;
+  id?: string;
+}): boolean {
+  const email = (o.email ?? "").toLowerCase().trim();
+  const name = (o.customerName ?? "").toLowerCase().trim();
+  const id = (o.id ?? "").toLowerCase().trim();
+  return (
+    email.endsWith("@vibemusic.test") ||
+    email.endsWith(".test") ||
+    email.endsWith("@example.com") ||
+    email.startsWith("monitor-") ||
+    email.startsWith("e2e-") ||
+    email.includes("test") ||
+    name.includes("test") ||
+    name.includes("e2e") ||
+    id.startsWith("test-") ||
+    id.startsWith("e2e-")
+  );
+}
+
+function checkIsDeletable(
+  o: {
+    status: string;
+    paymentStatus: string;
+    email?: string | null;
+    customerName?: string | null;
+    id?: string;
+  },
+  role?: string,
+): boolean {
+  if (role === "super_admin") return true;
+  if (checkIsTestOrder(o)) return true;
+  if (o.status === "pending" || o.status === "cancelled") return true;
+  if (o.paymentStatus === "pending" || o.paymentStatus === "failed") return true;
+  return false;
 }
 
 async function fetchOrderDetail(
@@ -62,7 +103,8 @@ async function fetchOrderDetail(
 function OrdersContent({
   ordersWrite,
   ordersRefund,
-}: Pick<AdminCapabilities, "ordersWrite" | "ordersRefund">) {
+  role,
+}: Pick<AdminCapabilities, "ordersWrite" | "ordersRefund"> & { role?: string }) {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const deepLinkOrderId = searchParams.get("orderId");
@@ -79,10 +121,26 @@ function OrdersContent({
   const [to, setTo] = useState("");
   const { cursor, pageIndex, canGoPrev, reset, goNext, goPrev } = useAdminCursorPagination();
   const [selectedId, setSelectedId] = useState<string | null>(deepLinkOrderId);
+  const [isTestOnly, setIsTestOnly] = useState(false);
   const [newStatus, setNewStatus] = useState<OrderStatus>("processing");
+  const [newPaymentStatus, setNewPaymentStatus] = useState<string>("pending");
+  const [editCustomerMode, setEditCustomerMode] = useState(false);
+  const [customerNameEdit, setCustomerNameEdit] = useState("");
+  const [customerPhoneEdit, setCustomerPhoneEdit] = useState("");
+  const [shippingAddressEdit, setShippingAddressEdit] = useState({
+    name: "",
+    line1: "",
+    line2: "",
+    city: "",
+    state: "",
+    postalCode: "",
+    country: "IN",
+  });
   const [note, setNote] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
   const [exportError, setExportError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (deepLinkOrderId) setSelectedId(deepLinkOrderId);
@@ -96,9 +154,12 @@ function OrdersContent({
   }, [deepLinkStatus, reset]);
 
   const { data, isLoading, isError, refetch, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["admin-orders", search, status, paymentStatus, from, to, cursor],
+    queryKey: ["admin-orders", search, status, paymentStatus, from, to, isTestOnly, cursor],
     queryFn: ({ signal }) =>
-      fetchOrders({ search, status, paymentStatus, from, to, cursor }, signal),
+      fetchOrders(
+        { search, status, paymentStatus, from, to, isTest: isTestOnly || undefined, cursor },
+        signal,
+      ),
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
@@ -113,22 +174,92 @@ function OrdersContent({
   const timeline = orderDetail?.timeline ?? [];
 
   useEffect(() => {
-    if (selected) setNewStatus(selected.status);
+    if (selected) {
+      setNewStatus(selected.status);
+      setNewPaymentStatus(selected.paymentStatus);
+      setCustomerNameEdit(selected.customerName ?? "");
+      setCustomerPhoneEdit(selected.customerPhone ?? "");
+      setShippingAddressEdit({
+        name: selected.shippingAddress?.name ?? "",
+        line1: selected.shippingAddress?.line1 ?? "",
+        line2: selected.shippingAddress?.line2 ?? "",
+        city: selected.shippingAddress?.city ?? "",
+        state: selected.shippingAddress?.state ?? "",
+        postalCode: selected.shippingAddress?.postalCode ?? "",
+        country: selected.shippingAddress?.country ?? "IN",
+      });
+      setEditCustomerMode(false);
+      setActionNotice(null);
+      setActionError(null);
+    }
   }, [selected]);
 
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!selected) return;
+      setActionError(null);
+      setActionNotice(null);
+      const payload: Record<string, unknown> = {
+        status: newStatus,
+        paymentStatus: newPaymentStatus,
+        note: note || undefined,
+      };
+      if (editCustomerMode) {
+        payload.customerName = customerNameEdit;
+        payload.customerPhone = customerPhoneEdit || null;
+        payload.shippingAddress = shippingAddressEdit;
+      }
       await adminMutateJson(`/api/admin/orders/${selected.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus, note: note || undefined }),
+        body: JSON.stringify(payload),
       });
     },
     onSuccess: () => {
       setNote("");
+      setEditCustomerMode(false);
+      setActionNotice("Order updated successfully.");
       queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
       queryClient.invalidateQueries({ queryKey: ["admin-order-detail", selectedId] });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Failed to update order");
+    },
+  });
+
+  const deleteOrderMutation = useMutation({
+    mutationFn: async (orderId: string) => {
+      setActionError(null);
+      setActionNotice(null);
+      await adminMutateJson(`/api/admin/orders/${orderId}`, {
+        method: "DELETE",
+      });
+    },
+    onSuccess: () => {
+      setSelectedId(null);
+      setActionNotice("Order deleted successfully.");
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Failed to delete order");
+    },
+  });
+
+  const bulkDeleteTestMutation = useMutation({
+    mutationFn: async () => {
+      setActionError(null);
+      setActionNotice(null);
+      return adminMutateJson<{ ok: boolean; count: number }>("/api/admin/orders?scope=test", {
+        method: "DELETE",
+      });
+    },
+    onSuccess: (res) => {
+      setSelectedId(null);
+      setActionNotice(`Cleaned up ${res?.count ?? 0} test orders.`);
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Failed to delete test orders");
     },
   });
 
@@ -232,11 +363,11 @@ function OrdersContent({
 
   return (
     <>
-      <div className="admin-toolbar">
+      <div className="admin-toolbar" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
         <input
           className="admin-input"
           type="search"
-          placeholder="Search orders…"
+          placeholder="Search orders (ID, email, customer, phone)…"
           value={searchInput}
           onChange={(e) => {
             setSearchInput(e.target.value);
@@ -306,6 +437,34 @@ function OrdersContent({
         />
         <button
           type="button"
+          className={isTestOnly ? "admin-btn admin-btn--primary" : "admin-btn admin-btn--secondary"}
+          onClick={() => {
+            setIsTestOnly(!isTestOnly);
+            reset();
+          }}
+          title="Toggle test orders (@vibemusic.test, monitor-*, etc.)"
+        >
+          {isTestOnly ? "✓ Test Orders" : "Test Orders"}
+        </button>
+        {status || paymentStatus || from || to || searchInput || isTestOnly ? (
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
+            onClick={() => {
+              setSearchInput("");
+              setStatus("");
+              setPaymentStatus("");
+              setFrom("");
+              setTo("");
+              setIsTestOnly(false);
+              reset();
+            }}
+          >
+            Clear filters
+          </button>
+        ) : null}
+        <button
+          type="button"
           className="admin-btn admin-btn--secondary"
           onClick={() => {
             setExportError(null);
@@ -316,14 +475,58 @@ function OrdersContent({
         >
           Export CSV
         </button>
+        {ordersWrite ? (
+          <button
+            type="button"
+            className="admin-btn admin-btn--danger"
+            disabled={bulkDeleteTestMutation.isPending}
+            onClick={() => {
+              if (
+                window.confirm(
+                  "Delete all test orders? This will permanently delete orders with test emails (@vibemusic.test, monitor-*, etc.) and release any reserved inventory.",
+                )
+              ) {
+                bulkDeleteTestMutation.mutate();
+              }
+            }}
+          >
+            {bulkDeleteTestMutation.isPending ? "Cleaning…" : "Delete Test Orders"}
+          </button>
+        ) : null}
         {isSearching ? (
           <span className="admin-toolbar__status" role="status">
             Searching…
           </span>
         ) : null}
         {exportError ? (
-          <p className="admin-error__message" role="alert">
+          <p className="admin-error__message" role="alert" style={{ width: "100%" }}>
             {exportError}
+          </p>
+        ) : null}
+        {actionNotice ? (
+          <p
+            role="status"
+            style={{
+              color: "var(--admin-success, #22c55e)",
+              fontSize: "0.8125rem",
+              width: "100%",
+              margin: "0.25rem 0",
+            }}
+          >
+            {actionNotice}
+          </p>
+        ) : null}
+        {actionError ? (
+          <p
+            role="alert"
+            style={{
+              color: "var(--admin-danger)",
+              fontSize: "0.8125rem",
+              width: "100%",
+              margin: "0.25rem 0",
+            }}
+          >
+            {actionError}
           </p>
         ) : null}
       </div>
@@ -346,36 +549,54 @@ function OrdersContent({
                     </tr>
                   </thead>
                   <tbody>
-                    {orders.map((order) => (
-                      <tr
-                        key={order.id}
-                        onClick={() => {
-                          setSelectedId(order.id);
-                          setNewStatus(order.status);
-                          if (
-                            typeof window !== "undefined" &&
-                            window.matchMedia("(max-width: 1024px)").matches
-                          ) {
-                            document
-                              .getElementById("admin-order-details")
-                              ?.scrollIntoView({ behavior: "smooth" });
-                          }
-                        }}
-                        style={{
-                          cursor: "pointer",
-                          background:
-                            selectedId === order.id ? "var(--admin-surface-2)" : undefined,
-                        }}
-                      >
-                        <td>{order.id.slice(0, 10)}…</td>
-                        <td>{order.email}</td>
-                        <td>{formatCurrency(order.total)}</td>
-                        <td>
-                          <StatusBadge status={order.status} />
-                        </td>
-                        <td>{formatDate(order.createdAt)}</td>
-                      </tr>
-                    ))}
+                    {orders.map((order) => {
+                      const isTest = checkIsTestOrder(order);
+                      return (
+                        <tr
+                          key={order.id}
+                          onClick={() => {
+                            setSelectedId(order.id);
+                            setNewStatus(order.status);
+                            setNewPaymentStatus(order.paymentStatus);
+                            if (
+                              typeof window !== "undefined" &&
+                              window.matchMedia("(max-width: 1024px)").matches
+                            ) {
+                              document
+                                .getElementById("admin-order-details")
+                                ?.scrollIntoView({ behavior: "smooth" });
+                            }
+                          }}
+                          style={{
+                            cursor: "pointer",
+                            background:
+                              selectedId === order.id ? "var(--admin-surface-2)" : undefined,
+                          }}
+                        >
+                          <td>
+                            <span>{order.id.slice(0, 10)}…</span>
+                            {isTest ? (
+                              <span
+                                className="admin-badge admin-badge--neutral"
+                                style={{
+                                  marginLeft: "0.35rem",
+                                  fontSize: "0.68rem",
+                                  padding: "0.1rem 0.35rem",
+                                }}
+                              >
+                                TEST
+                              </span>
+                            ) : null}
+                          </td>
+                          <td>{order.email}</td>
+                          <td>{formatCurrency(order.total)}</td>
+                          <td>
+                            <StatusBadge status={order.status} />
+                          </td>
+                          <td>{formatDate(order.createdAt)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -419,6 +640,14 @@ function OrdersContent({
               <>
                 <p>
                   <strong>ID:</strong> {selected.id}
+                  {checkIsTestOrder(selected) ? (
+                    <span
+                      className="admin-badge admin-badge--neutral"
+                      style={{ marginLeft: "0.5rem", fontSize: "0.75rem" }}
+                    >
+                      Test Order
+                    </span>
+                  ) : null}
                 </p>
                 <p>
                   <strong>Email:</strong> {selected.email}
@@ -613,27 +842,179 @@ function OrdersContent({
 
                 {ordersWrite ? (
                   <>
-                    <div className="admin-form-group" style={{ marginTop: "1rem" }}>
-                      <label>Update Status</label>
-                      <select
-                        className="admin-select"
-                        value={newStatus}
-                        onChange={(e) => setNewStatus(e.target.value as OrderStatus)}
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="confirmed">Confirmed</option>
-                        <option value="processing">Processing</option>
-                        <option value="shipped">Shipped</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
-                        <option value="refunded">Refunded</option>
-                      </select>
+                    <div
+                      style={{
+                        marginTop: "1rem",
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "0.75rem",
+                      }}
+                    >
+                      <div className="admin-form-group">
+                        <label>Order Status</label>
+                        <select
+                          className="admin-select"
+                          value={newStatus}
+                          onChange={(e) => setNewStatus(e.target.value as OrderStatus)}
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="confirmed">Confirmed</option>
+                          <option value="processing">Processing</option>
+                          <option value="shipped">Shipped</option>
+                          <option value="delivered">Delivered</option>
+                          <option value="cancelled">Cancelled</option>
+                          <option value="refunded">Refunded</option>
+                        </select>
+                      </div>
+                      <div className="admin-form-group">
+                        <label>Payment Status</label>
+                        <select
+                          className="admin-select"
+                          value={newPaymentStatus}
+                          onChange={(e) => setNewPaymentStatus(e.target.value)}
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="paid">Paid</option>
+                          <option value="failed">Failed</option>
+                          <option value="refunded">Refunded</option>
+                          <option value="cod_pending">COD Pending</option>
+                        </select>
+                      </div>
                     </div>
+
+                    <div style={{ marginBottom: "0.75rem" }}>
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--ghost"
+                        style={{ fontSize: "0.8125rem", padding: "0.25rem 0.5rem" }}
+                        onClick={() => setEditCustomerMode(!editCustomerMode)}
+                      >
+                        {editCustomerMode
+                          ? "▲ Hide Customer / Address Form"
+                          : "✏️ Edit Customer & Shipping Details"}
+                      </button>
+                    </div>
+
+                    {editCustomerMode ? (
+                      <div
+                        style={{
+                          background: "var(--admin-surface-2, rgba(255,255,255,0.03))",
+                          padding: "0.75rem",
+                          borderRadius: "6px",
+                          marginBottom: "0.75rem",
+                          border: "1px solid var(--admin-border)",
+                        }}
+                      >
+                        <div className="admin-form-group" style={{ marginBottom: "0.5rem" }}>
+                          <label style={{ fontSize: "0.75rem" }}>Customer Name</label>
+                          <input
+                            className="admin-input"
+                            style={{ width: "100%", fontSize: "0.8125rem" }}
+                            value={customerNameEdit}
+                            onChange={(e) => setCustomerNameEdit(e.target.value)}
+                          />
+                        </div>
+                        <div className="admin-form-group" style={{ marginBottom: "0.5rem" }}>
+                          <label style={{ fontSize: "0.75rem" }}>Customer Phone</label>
+                          <input
+                            className="admin-input"
+                            style={{ width: "100%", fontSize: "0.8125rem" }}
+                            value={customerPhoneEdit}
+                            onChange={(e) => setCustomerPhoneEdit(e.target.value)}
+                          />
+                        </div>
+                        <div className="admin-form-group" style={{ marginBottom: "0.5rem" }}>
+                          <label style={{ fontSize: "0.75rem" }}>Shipping Recipient Name</label>
+                          <input
+                            className="admin-input"
+                            style={{ width: "100%", fontSize: "0.8125rem" }}
+                            value={shippingAddressEdit.name}
+                            onChange={(e) =>
+                              setShippingAddressEdit((prev) => ({ ...prev, name: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div className="admin-form-group" style={{ marginBottom: "0.5rem" }}>
+                          <label style={{ fontSize: "0.75rem" }}>Address Line 1</label>
+                          <input
+                            className="admin-input"
+                            style={{ width: "100%", fontSize: "0.8125rem" }}
+                            value={shippingAddressEdit.line1}
+                            onChange={(e) =>
+                              setShippingAddressEdit((prev) => ({ ...prev, line1: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div className="admin-form-group" style={{ marginBottom: "0.5rem" }}>
+                          <label style={{ fontSize: "0.75rem" }}>Address Line 2 (optional)</label>
+                          <input
+                            className="admin-input"
+                            style={{ width: "100%", fontSize: "0.8125rem" }}
+                            value={shippingAddressEdit.line2}
+                            onChange={(e) =>
+                              setShippingAddressEdit((prev) => ({ ...prev, line2: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr 1fr",
+                            gap: "0.5rem",
+                          }}
+                        >
+                          <div className="admin-form-group">
+                            <label style={{ fontSize: "0.75rem" }}>City</label>
+                            <input
+                              className="admin-input"
+                              style={{ width: "100%", fontSize: "0.8125rem" }}
+                              value={shippingAddressEdit.city}
+                              onChange={(e) =>
+                                setShippingAddressEdit((prev) => ({
+                                  ...prev,
+                                  city: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="admin-form-group">
+                            <label style={{ fontSize: "0.75rem" }}>State</label>
+                            <input
+                              className="admin-input"
+                              style={{ width: "100%", fontSize: "0.8125rem" }}
+                              value={shippingAddressEdit.state}
+                              onChange={(e) =>
+                                setShippingAddressEdit((prev) => ({
+                                  ...prev,
+                                  state: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="admin-form-group">
+                            <label style={{ fontSize: "0.75rem" }}>PIN</label>
+                            <input
+                              className="admin-input"
+                              style={{ width: "100%", fontSize: "0.8125rem" }}
+                              value={shippingAddressEdit.postalCode}
+                              onChange={(e) =>
+                                setShippingAddressEdit((prev) => ({
+                                  ...prev,
+                                  postalCode: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
                     <div className="admin-form-group">
                       <label>Note (optional)</label>
                       <input
                         className="admin-input"
                         style={{ width: "100%" }}
+                        placeholder="Add a timeline note…"
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
                       />
@@ -655,6 +1036,29 @@ function OrdersContent({
                       >
                         {noteOnlyMutation.isPending ? "Saving…" : "Add note only"}
                       </button>
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn--danger"
+                        disabled={
+                          deleteOrderMutation.isPending || !checkIsDeletable(selected, role)
+                        }
+                        title={
+                          checkIsDeletable(selected, role)
+                            ? "Permanently delete order and release any inventory"
+                            : "Only test, pending, or cancelled orders can be deleted directly"
+                        }
+                        onClick={() => {
+                          const isTest = checkIsTestOrder(selected);
+                          const promptMsg = isTest
+                            ? `Permanently delete test order ${selected.id}? This will remove it from the system and release any reserved inventory.`
+                            : `Permanently delete pending order ${selected.id}? This cannot be undone.`;
+                          if (window.confirm(promptMsg)) {
+                            deleteOrderMutation.mutate(selected.id);
+                          }
+                        }}
+                      >
+                        {deleteOrderMutation.isPending ? "Deleting…" : "Delete Order"}
+                      </button>
                     </div>
                     <MutationError
                       error={
@@ -662,7 +1066,9 @@ function OrdersContent({
                           ? updateMutation.error
                           : noteOnlyMutation.isError
                             ? noteOnlyMutation.error
-                            : null
+                            : deleteOrderMutation.isError
+                              ? deleteOrderMutation.error
+                              : null
                       }
                     />
                   </>
@@ -734,11 +1140,15 @@ export default function AdminOrdersPage() {
   return (
     <AdminGuard>
       {(admin) => {
-        const caps = getAdminCapabilities(admin.permissions);
+        const caps = getAdminCapabilities(admin.permissions, admin.role);
         return (
           <AdminShell admin={admin} title="Orders">
             <Suspense fallback={<LoadingState />}>
-              <OrdersContent ordersWrite={caps.ordersWrite} ordersRefund={caps.ordersRefund} />
+              <OrdersContent
+                ordersWrite={caps.ordersWrite}
+                ordersRefund={caps.ordersRefund}
+                role={admin.role}
+              />
             </Suspense>
           </AdminShell>
         );

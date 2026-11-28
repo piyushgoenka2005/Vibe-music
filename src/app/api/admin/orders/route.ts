@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { toCsv } from "@/lib/api/csv";
 import { requireAdmin, adminErrorResponse } from "@/lib/auth/require-admin";
-import { listAllOrders } from "@/lib/server/adminOrderService";
+import { listAllOrders, bulkDeleteTestOrders } from "@/lib/server/adminOrderService";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 
@@ -25,6 +25,7 @@ const listOrdersQuerySchema = z.object({
   cursor: z.string().trim().min(1).max(200).optional(),
   from: z.string().trim().optional(),
   to: z.string().trim().optional(),
+  isTest: z.coerce.boolean().optional(),
   export: z.string().optional(),
 });
 
@@ -35,6 +36,7 @@ const exportOrdersSchema = z.object({
   search: z.string().trim().optional(),
   from: z.string().trim().optional(),
   to: z.string().trim().optional(),
+  isTest: z.coerce.boolean().optional(),
 });
 
 function buildExportWhere(filters: {
@@ -43,6 +45,7 @@ function buildExportWhere(filters: {
   search?: string;
   from?: string;
   to?: string;
+  isTest?: boolean;
 }): Prisma.OrderWhereInput {
   const where: Prisma.OrderWhereInput = {};
 
@@ -59,6 +62,15 @@ function buildExportWhere(filters: {
       { email: { contains: s, mode: "insensitive" } },
       { customerName: { contains: s, mode: "insensitive" } },
       { customerPhone: { contains: s, mode: "insensitive" } },
+    ];
+  }
+  if (filters.isTest) {
+    where.OR = [
+      { email: { contains: "@vibemusic.test", mode: "insensitive" } },
+      { email: { contains: ".test", mode: "insensitive" } },
+      { email: { startsWith: "monitor-", mode: "insensitive" } },
+      { email: { startsWith: "e2e-", mode: "insensitive" } },
+      { customerName: { contains: "test", mode: "insensitive" } },
     ];
   }
   if (filters.from || filters.to) {
@@ -139,6 +151,7 @@ export async function GET(request: Request) {
       cursor: searchParams.get("cursor") ?? undefined,
       from: searchParams.get("from") ?? undefined,
       to: searchParams.get("to") ?? undefined,
+      isTest: searchParams.get("isTest") === "true" ? true : undefined,
       export: searchParams.get("export") ?? undefined,
     });
     if (!parsed.success) {
@@ -172,6 +185,23 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+  } catch (error) {
+    return adminErrorResponse(error);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const admin = await requireAdmin("orders:write", request);
+    const { searchParams } = new URL(request.url);
+    const scope = searchParams.get("scope");
+
+    if (scope === "test") {
+      const result = await bulkDeleteTestOrders({ email: admin.email, role: admin.role });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
+    return NextResponse.json({ error: "Missing or unsupported delete scope" }, { status: 400 });
   } catch (error) {
     return adminErrorResponse(error);
   }

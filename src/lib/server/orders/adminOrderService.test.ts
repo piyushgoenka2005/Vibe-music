@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { listAllOrders, updateOrderStatus, addOrderNote } from "@/lib/server/adminOrderService";
+import { listAllOrders, updateOrderStatus, addOrderNote } from "./adminOrderService";
 import * as pgOrder from "@/lib/server/prisma/orderRepository";
 import { releaseOrderInventory } from "@/lib/server/inventoryService";
 import { logAuditEvent } from "@/lib/server/auditLog";
@@ -8,6 +8,38 @@ import {
   notifyOrderRefunded,
 } from "@/lib/server/orderNotificationService";
 import type { Order } from "@/types/order";
+
+vi.mock("@/lib/db/prisma", () => ({
+  prisma: {
+    admin: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn() },
+    order: { findMany: vi.fn().mockResolvedValue([]), delete: vi.fn(), deleteMany: vi.fn() },
+    $transaction: vi.fn((fn) =>
+      fn({
+        adminNotification: { deleteMany: vi.fn() },
+        admin: { deleteMany: vi.fn() },
+        userNotification: { deleteMany: vi.fn() },
+        session: { deleteMany: vi.fn() },
+        account: { deleteMany: vi.fn() },
+        address: { deleteMany: vi.fn() },
+        wishlist: { deleteMany: vi.fn() },
+        productCompareList: { deleteMany: vi.fn() },
+        order: { updateMany: vi.fn(), delete: vi.fn(), deleteMany: vi.fn() },
+        newsletterSubscriber: { deleteMany: vi.fn() },
+        user: { delete: vi.fn() },
+        trackingEvent: { deleteMany: vi.fn() },
+        shipment: { deleteMany: vi.fn() },
+        returnRequest: { deleteMany: vi.fn() },
+        review: { updateMany: vi.fn() },
+      }),
+    ),
+  },
+}));
+
+vi.mock("@/lib/server/prisma/usersRepository", () => ({
+  getUserProfile: vi.fn(),
+  updateUserActiveStatus: vi.fn(),
+  listUsersPaginated: vi.fn().mockResolvedValue({ users: [], hasMore: false }),
+}));
 
 vi.mock("@/lib/server/prisma/orderRepository", () => ({
   listOrdersPaginated: vi.fn(),
