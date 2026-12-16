@@ -500,7 +500,7 @@ export async function reserveStockForOrder(
       const lockedOrders = await tx.$queryRaw<
         Array<{ id: string; inventoryStatus: string | null }>
       >`
-        SELECT id, "inventoryStatus" FROM orders WHERE id = ${orderId} FOR UPDATE
+        SELECT id, inventory_status AS "inventoryStatus" FROM orders WHERE id = ${orderId} FOR UPDATE
       `;
       const lockedOrder = lockedOrders[0];
       if (!lockedOrder) throw new Error("Order not found");
