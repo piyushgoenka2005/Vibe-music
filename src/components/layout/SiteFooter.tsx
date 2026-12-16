@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import type { FooterConfig } from "@/app/api/admin/footer/route";
 import { BRAND } from "@/lib/brand";
 import { ROUTES } from "@/lib/routes";
 import FooterAccordion from "@/components/layout/FooterAccordion";
@@ -26,7 +28,17 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
   const [marketingConsent, setMarketingConsent] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const year = new Date().getFullYear();
-  const footerSections = buildFooterSections(legal);
+  const { data: footerData } = useQuery<{ config: FooterConfig }>({
+    queryKey: ["public-footer"],
+    queryFn: async () => {
+      const res = await fetch("/api/footer", { cache: "no-store" });
+      if (!res.ok) throw new Error("Failed to load footer");
+      return res.json() as Promise<{ config: FooterConfig }>;
+    },
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  const footerSections = buildFooterSections(legal, footerData?.config);
 
   useEffect(() => {
     const panel = panelRef.current;

@@ -10,19 +10,73 @@ import { ROUTES } from "@/lib/routes";
 import { SOCIAL_LINKS } from "@/lib/socialLinks";
 import type { FooterAccordionSection } from "@/components/layout/FooterAccordion";
 import type { PublicLegalInfo } from "@/types/publicLegal";
+import type { FooterConfig } from "@/app/api/admin/footer/route";
 
 /** Footer "04 / Follow" social links — enabled with verified working channels. */
 export const FOOTER_FOLLOW_SECTION_ENABLED = true;
 
-export function buildFooterSections(legal: PublicLegalInfo): FooterAccordionSection[] {
-  const gstinDisplay = legal.gstin || process.env.NEXT_PUBLIC_GSTIN?.trim() || CANONICAL_GSTIN;
+export function buildFooterSections(
+  legal: PublicLegalInfo,
+  footerConfig?: FooterConfig | null,
+): FooterAccordionSection[] {
+  const gstinDisplay =
+    footerConfig?.businessIdentity?.gstin ||
+    legal.gstin ||
+    process.env.NEXT_PUBLIC_GSTIN?.trim() ||
+    CANONICAL_GSTIN;
+  const grievanceName =
+    footerConfig?.businessIdentity?.grievanceOfficerName || GRIEVANCE_OFFICER_NAME;
+  const grievanceEmail =
+    footerConfig?.businessIdentity?.grievanceOfficerEmail || GRIEVANCE_OFFICER_EMAIL;
   const legalNoteLines = [
-    legal.legalName || BRAND.name,
-    legal.address || CANONICAL_BUSINESS_ADDRESS,
+    footerConfig?.businessIdentity?.legalName || legal.legalName || BRAND.name,
+    footerConfig?.businessIdentity?.address || legal.address || CANONICAL_BUSINESS_ADDRESS,
     `GSTIN: ${gstinDisplay}`,
-    `Grievance officer: ${GRIEVANCE_OFFICER_NAME} (${GRIEVANCE_OFFICER_EMAIL})`,
+    `Grievance officer: ${grievanceName} (${grievanceEmail})`,
     "Grievance redressal: Acknowledgement within 48 hours, resolution within 30 days.",
   ].filter(Boolean);
+
+  if (footerConfig?.sections && footerConfig.sections.length > 0) {
+    const dynamicSections: FooterAccordionSection[] = [...footerConfig.sections]
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((section) => ({
+        id: section.id,
+        label: section.label,
+        links: [...section.links]
+          .filter((link) => link.isActive !== false)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((link) => ({
+            label: link.label,
+            href: link.url,
+            ...(link.external ? { external: true } : {}),
+          })),
+        ...(section.id === "legal" && legalNoteLines.length > 0
+          ? { noteLines: legalNoteLines }
+          : {}),
+      }));
+
+    if (footerConfig.followSectionEnabled && !dynamicSections.some((s) => s.id === "follow")) {
+      const social = footerConfig.socialLinks;
+      const followLinks = [
+        ...(social?.instagram
+          ? [{ label: "Instagram", href: social.instagram, external: true }]
+          : []),
+        ...(social?.youtube ? [{ label: "YouTube", href: social.youtube, external: true }] : []),
+        ...(social?.facebook ? [{ label: "Facebook", href: social.facebook, external: true }] : []),
+        ...(social?.linkedin ? [{ label: "LinkedIn", href: social.linkedin, external: true }] : []),
+        ...(social?.whatsapp ? [{ label: "WhatsApp", href: social.whatsapp, external: true }] : []),
+      ];
+      if (followLinks.length > 0) {
+        dynamicSections.push({
+          id: "follow",
+          label: "04 / Follow",
+          links: followLinks,
+        });
+      }
+    }
+
+    return dynamicSections;
+  }
 
   return [
     {

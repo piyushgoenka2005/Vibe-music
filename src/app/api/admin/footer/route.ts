@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { requireAdmin, adminErrorResponse } from "@/lib/auth/require-admin";
 import { prisma, isPostgresConfigured } from "@/lib/db/prisma";
 import { z } from "zod";
@@ -285,6 +286,8 @@ export async function PUT(request: Request) {
         // Fallback to in-memory
       }
     }
+
+    revalidatePath("/", "layout");
 
     return NextResponse.json({ success: true, config: updated });
   } catch (error) {
