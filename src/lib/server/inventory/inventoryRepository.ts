@@ -182,7 +182,7 @@ async function lockOrderAndProducts(
     SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE
   `;
 
-  const uniqueProductIds = [...new Set(productIds.filter(Boolean))];
+  const uniqueProductIds = [...new Set(productIds.filter(Boolean))].sort();
   if (uniqueProductIds.length > 0) {
     await tx.$queryRaw`
       SELECT id FROM products WHERE id IN (${Prisma.join(uniqueProductIds)}) FOR UPDATE
@@ -495,113 +495,122 @@ export async function reserveStockForOrder(
   const parentItems = items.filter((item) => !item.variantId);
   const variantItems = items.filter((item) => item.variantId);
 
-  await prisma.$transaction(async (tx) => {
-    await lockOrderAndProducts(
-      tx,
-      orderId,
-      items.map((item) => item.productId),
-    );
-    const order = await tx.order.findUnique({ where: { id: orderId } });
-    if (!order) throw new Error("Order not found");
+  await prisma.$transaction(
+    async (tx) => {
+      const lockedOrders = await tx.$queryRaw<
+        Array<{ id: string; inventoryStatus: string | null }>
+      >`
+        SELECT id, "inventoryStatus" FROM orders WHERE id = ${orderId} FOR UPDATE
+      `;
+      const lockedOrder = lockedOrders[0];
+      if (!lockedOrder) throw new Error("Order not found");
 
-    const currentStatus = (order.inventoryStatus ?? "none") as OrderInventoryStatus;
-    if (currentStatus === "reserved" || currentStatus === "fulfilled") {
-      return;
-    }
-
-    const productRows = await loadProductRows(
-      tx,
-      items.map((item) => item.productId),
-    );
-
-    if (parentItems.length > 0) {
-      const snapshots = new Map<string, ProductStockSnapshot>();
-      for (const item of parentItems) {
-        snapshots.set(
-          item.productId,
-          readSnapshot(item.productId, productRows.get(item.productId)!),
-        );
+      const currentStatus = (lockedOrder.inventoryStatus ?? "none") as OrderInventoryStatus;
+      if (currentStatus === "reserved" || currentStatus === "fulfilled") {
+        return;
       }
 
-      const errors = validateAvailability(
-        parentItems.map((item) => ({
+      const uniqueProductIds = [
+        ...new Set(items.map((item) => item.productId).filter(Boolean)),
+      ].sort();
+      if (uniqueProductIds.length > 0) {
+        await tx.$queryRaw`
+          SELECT id FROM products WHERE id IN (${Prisma.join(uniqueProductIds)}) FOR UPDATE
+        `;
+      }
+
+      const productRows = await loadProductRows(tx, uniqueProductIds);
+
+      if (parentItems.length > 0) {
+        const snapshots = new Map<string, ProductStockSnapshot>();
+        for (const item of parentItems) {
+          snapshots.set(
+            item.productId,
+            readSnapshot(item.productId, productRows.get(item.productId)!),
+          );
+        }
+
+        const errors = validateAvailability(
+          parentItems.map((item) => ({
+            productId: item.productId,
+            name: snapshots.get(item.productId)?.name ?? item.productId,
+            quantity: item.quantity,
+          })),
+          new Map(
+            [...snapshots.entries()].map(([id, snap]) => [
+              id,
+              {
+                name: snap.name,
+                stock: snap.stock,
+                reservedStock: snap.reservedStock,
+                status: snap.status,
+              },
+            ]),
+          ),
+        );
+
+        if (errors.length > 0) {
+          const detail = errors
+            .map((e) => `${e.name}: requested ${e.quantity}, available ${e.available}`)
+            .join("; ");
+          throw new Error(`Insufficient stock: ${detail}`);
+        }
+      }
+
+      for (const item of variantItems) {
+        const row = productRows.get(item.productId)!;
+        const available = readVariantStock(row, item.variantId!) ?? 0;
+        if (item.quantity > available) {
+          throw new Error(
+            `Insufficient variant stock for ${item.name ?? item.variantId}: requested ${item.quantity}, available ${available}`,
+          );
+        }
+      }
+
+      const now = new Date().toISOString();
+
+      for (const item of parentItems) {
+        const snapshot = readSnapshot(item.productId, productRows.get(item.productId)!);
+        const previousReserved = snapshot.reservedStock;
+        const newReserved = previousReserved + item.quantity;
+
+        await tx.product.update({
+          where: { id: item.productId },
+          data: { reservedStock: newReserved, updatedAt: now },
+        });
+
+        await writeInventoryLog(tx, {
           productId: item.productId,
-          name: snapshots.get(item.productId)?.name ?? item.productId,
-          quantity: item.quantity,
-        })),
-        new Map(
-          [...snapshots.entries()].map(([id, snap]) => [
-            id,
-            {
-              name: snap.name,
-              stock: snap.stock,
-              reservedStock: snap.reservedStock,
-              status: snap.status,
-            },
-          ]),
-        ),
+          sku: snapshot.sku,
+          orderId,
+          previousStock: snapshot.stock,
+          newStock: snapshot.stock,
+          quantityChanged: item.quantity,
+          action: "order_created",
+          adminId: null,
+          timestamp: now,
+          previousReserved,
+          newReserved,
+        });
+      }
+
+      await applyVariantStockChanges(
+        tx,
+        orderId,
+        variantItems,
+        productRows,
+        (item) => -item.quantity,
+        "order_created",
+        now,
       );
 
-      if (errors.length > 0) {
-        const detail = errors
-          .map((e) => `${e.name}: requested ${e.quantity}, available ${e.available}`)
-          .join("; ");
-        throw new Error(`Insufficient stock: ${detail}`);
-      }
-    }
-
-    for (const item of variantItems) {
-      const row = productRows.get(item.productId)!;
-      const available = readVariantStock(row, item.variantId!) ?? 0;
-      if (item.quantity > available) {
-        throw new Error(
-          `Insufficient variant stock for ${item.name ?? item.variantId}: requested ${item.quantity}, available ${available}`,
-        );
-      }
-    }
-
-    const now = new Date().toISOString();
-
-    for (const item of parentItems) {
-      const snapshot = readSnapshot(item.productId, productRows.get(item.productId)!);
-      const previousReserved = snapshot.reservedStock;
-      const newReserved = previousReserved + item.quantity;
-
-      await tx.product.update({
-        where: { id: item.productId },
-        data: { reservedStock: newReserved, updatedAt: now },
+      await tx.order.update({
+        where: { id: orderId },
+        data: { inventoryStatus: "reserved", updatedAt: now },
       });
-
-      await writeInventoryLog(tx, {
-        productId: item.productId,
-        sku: snapshot.sku,
-        orderId,
-        previousStock: snapshot.stock,
-        newStock: snapshot.stock,
-        quantityChanged: item.quantity,
-        action: "order_created",
-        adminId: null,
-        timestamp: now,
-        previousReserved,
-        newReserved,
-      });
-    }
-
-    await applyVariantStockChanges(
-      tx,
-      orderId,
-      variantItems,
-      productRows,
-      (item) => -item.quantity,
-      "order_created",
-      now,
-    );
-
-    await tx.order.update({
-      where: { id: orderId },
-      data: { inventoryStatus: "reserved", updatedAt: now },
-    });
-  });
+    },
+    { maxWait: 10_000, timeout: 20_000 },
+  );
 
   invalidateCatalogCache();
 }
