@@ -24,7 +24,7 @@ function buildContentSecurityPolicy(): string {
     "style-src 'self' 'unsafe-inline' https://cdn.vibemusic.in https://fonts.googleapis.com https://accounts.google.com https://checkout.razorpay.com https://*.razorpay.com",
     imgSrc,
     "font-src 'self' data: https://fonts.gstatic.com https://cdn.vibemusic.in https://checkout.razorpay.com https://*.razorpay.com",
-    "connect-src 'self' blob: https://*.googleapis.com https://www.googleapis.com https://api.razorpay.com https://*.razorpay.com https://lumberjack.razorpay.com https://api.web3forms.com https://static.roland.com https://tonejs.github.io https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com https://www.facebook.com https://*.facebook.com",
+    "connect-src 'self' blob: https://*.googleapis.com https://www.googleapis.com https://api.razorpay.com https://*.razorpay.com https://lumberjack.razorpay.com https://api.web3forms.com https://static.roland.com https://tonejs.github.io https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.google.com https://www.googletagmanager.com https://www.facebook.com https://*.facebook.com",
     "media-src 'self' data: blob: https://cdn.vibemusic.in https://*.vibemusic.in https://static.roland.com https://tonejs.github.io http://localhost:3000",
     "worker-src 'self' blob:",
     "child-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com",
