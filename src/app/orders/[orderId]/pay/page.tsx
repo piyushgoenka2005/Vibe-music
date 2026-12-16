@@ -4,6 +4,7 @@ import { getSessionUser } from "@/lib/auth/server-session";
 import { getAdminSession } from "@/lib/server/adminService";
 import { canAccessOrder } from "@/lib/server/orderAccess";
 import { getOrderById } from "@/lib/server/orderService";
+import { prewarmRazorpayConnection } from "@/lib/server/payments/razorpayClient";
 import { withServerPageError } from "@/lib/serverPageError";
 
 export async function generateMetadata({ params }: { params: Promise<{ orderId: string }> }) {
@@ -21,6 +22,7 @@ export default async function ResumePaymentPage({
   params: Promise<{ orderId: string }>;
   searchParams: Promise<{ email?: string; trackingToken?: string }>;
 }) {
+  prewarmRazorpayConnection();
   return withServerPageError(async () => {
     const { orderId } = await params;
     const { email: emailParam, trackingToken: trackingTokenParam } = await searchParams;

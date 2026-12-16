@@ -32,12 +32,11 @@ export async function POST(request: Request, context: { params: Promise<{ orderI
     const guestEmail = parsed.data.email?.trim().toLowerCase();
     const trackingToken = parsed.data.trackingToken;
 
-    const order = await getOrderById(orderId);
+    const [order, sessionUser] = await Promise.all([getOrderById(orderId), getSessionUser()]);
     if (!order) {
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
     }
 
-    const sessionUser = await getSessionUser();
     const adminSession = sessionUser ? await getAdminSession(sessionUser.uid) : null;
 
     const hasAccess =

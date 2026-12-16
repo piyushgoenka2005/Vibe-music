@@ -4,7 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BRAND } from "@/lib/brand";
 import { cacheOrderForConfirmation } from "@/lib/checkout/orderConfirmationCache";
-import { ensureRazorpayScriptLoaded, useRazorpay } from "@/hooks/useRazorpay";
+import {
+  ensureRazorpayScriptLoaded,
+  preloadRazorpayCheckout,
+  useRazorpay,
+} from "@/hooks/useRazorpay";
 import {
   createPaymentOrder,
   releaseOrderReservation,
@@ -75,7 +79,7 @@ export function useCheckoutPayment({
   paymentMethod,
   onlineChannel = "upi",
   disabled = false,
-  prefetchEnabled: _prefetchEnabled = false,
+  prefetchEnabled = false,
   checkoutMode = "cart",
 }: UseCheckoutPaymentOptions) {
   const router = useRouter();
@@ -128,10 +132,29 @@ export function useCheckoutPayment({
 
   useEffect(() => {
     prefetchRef.current = null;
-    if (paymentMethod === "razorpay") {
-      void ensureRazorpayScriptLoaded().catch(() => undefined);
-    }
-  }, [paymentMethod]);
+    if (paymentMethod !== "razorpay") return;
+
+    preloadRazorpayCheckout();
+
+    if (!prefetchEnabled || disabled || items.length === 0) return;
+
+    const payload = buildPayload();
+    const key = orderPayloadKey(payload);
+    const timer = window.setTimeout(() => {
+      if (isProcessingRef.current) return;
+      const promise = createPaymentOrder(payload).catch((err) => {
+        if (prefetchRef.current?.key === key) {
+          prefetchRef.current = null;
+        }
+        throw err;
+      });
+      prefetchRef.current = { key, promise };
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [paymentMethod, prefetchEnabled, disabled, items.length, buildPayload]);
 
   const goToOrderConfirmation = useCallback(
     (orderId: string, trackingToken?: string, orderEmail?: string) => {
