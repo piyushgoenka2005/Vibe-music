@@ -30,8 +30,8 @@ export const createOrderSchema = z
     customerPhone: z.string().trim().max(20).optional(),
     couponCode: z.string().trim().max(64).nullable().optional(),
     shippingAddress: checkoutShippingAddressSchema,
-    paymentMethod: z.literal("razorpay", {
-      message: "Only Razorpay online payment is supported",
+    paymentMethod: z.enum(["razorpay", "cod"], {
+      message: "Payment method must be Razorpay or Cash on Delivery",
     }),
     buyerState: z.string().trim().max(100).optional(),
     shippingMethod: z.enum(["standard", "express", "overnight"]).optional(),

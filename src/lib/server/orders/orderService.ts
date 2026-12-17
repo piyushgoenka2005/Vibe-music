@@ -10,11 +10,17 @@ import {
   type GSTRate,
 } from "@/lib/gstCalculator";
 import { resolveShippingChargeWithCoupon } from "@/lib/coupons/couponShipping";
-import { getCouponByCode } from "@/lib/server/couponService";
+import { getCouponByCode, incrementCouponUsage } from "@/lib/server/couponService";
 import { getDefaultShippingMethod } from "@/lib/shipping/shippingMethods";
 import { notifyAdminNewOrder } from "@/lib/server/orderNotificationService";
+import { dispatchLifecycleNotification } from "@/lib/server/notifications";
 import { resolveAuthoritativeShippingCharge } from "@/lib/server/shippingQuoteService";
-import { reserveStockForOrder, releaseReservedStockForOrder } from "@/lib/server/inventoryService";
+import { prisma } from "@/lib/db/prisma";
+import {
+  reserveStockForOrder,
+  releaseReservedStockForOrder,
+  reserveAndFulfillStockForOrderInTx,
+} from "@/lib/server/inventoryService";
 import { completeOrderPayment } from "@/lib/server/orderPaymentService";
 import { allocateNextOrderId } from "@/lib/server/orderIdGenerator";
 import { logPayment, logPaymentError } from "@/lib/server/paymentDiagnostics";
@@ -70,9 +76,10 @@ function buildOrderRecord(
     buyerState: payload.buyerState,
   });
 
-  const paymentStatus: PaymentStatus = "pending";
+  const isCod = payload.paymentMethod === "cod";
+  const paymentStatus: PaymentStatus = isCod ? "cod_pending" : "pending";
 
-  const orderStatus = "pending";
+  const orderStatus = isCod ? "confirmed" : "pending";
 
   const items = payload.items.map((source, index) => {
     const line = invoice.lineBreakdown[index]!;
@@ -121,7 +128,7 @@ function buildOrderRecord(
     total: invoice.grandTotal,
     items,
     shippingAddress: payload.shippingAddress,
-    invoice: undefined,
+    invoice: isCod ? invoice : undefined,
     inventoryStatus: "none",
     createdAt: now,
     updatedAt: now,
@@ -220,11 +227,22 @@ export async function createOrder(
     logPayment("Order persisted", { orderId });
     void notifyAdminNewOrder(order);
 
-    // Reserve inventory BEFORE returning checkout credentials (atomic vs payment race).
+    // Reserve (or fulfill for COD) inventory BEFORE returning checkout credentials.
     try {
-      logPayment("Inventory reservation started (online)", { orderId });
-      await reserveStockForOrder(orderId, inventoryLines);
-      logPayment("Inventory reservation completed", { orderId });
+      if (payload.paymentMethod === "cod") {
+        logPayment("Inventory fulfillment started (COD)", { orderId });
+        await prisma.$transaction(
+          async (tx) => {
+            await reserveAndFulfillStockForOrderInTx(tx, orderId, inventoryLines);
+          },
+          { maxWait: 10_000, timeout: 20_000 },
+        );
+        logPayment("Inventory fulfillment completed (COD)", { orderId });
+      } else {
+        logPayment("Inventory reservation started (online)", { orderId });
+        await reserveStockForOrder(orderId, inventoryLines);
+        logPayment("Inventory reservation completed", { orderId });
+      }
     } catch (inventoryError) {
       logPaymentError(inventoryError, {
         orderId,
@@ -237,6 +255,42 @@ export async function createOrder(
       throw inventoryError instanceof Error
         ? inventoryError
         : new Error("Unable to reserve inventory for this order.");
+    }
+
+    if (payload.paymentMethod === "cod") {
+      if (order.couponCode && !order.couponUsageApplied) {
+        await incrementCouponUsage(order.couponCode, {
+          userId: order.userId,
+          customerEmail: order.email,
+          orderId: order.id,
+        }).catch(() => undefined);
+        await pgOrder
+          .updateOrderFields(order.id, {
+            couponUsageApplied: true,
+            updatedAt: new Date().toISOString(),
+          })
+          .catch(() => undefined);
+      }
+
+      void dispatchLifecycleNotification({
+        event: "order_confirmed",
+        recipient: {
+          email: order.email,
+          phone: order.shippingAddress?.phone ?? order.customerPhone ?? null,
+          userId: order.userId ?? null,
+          customerName: order.customerName ?? null,
+        },
+        context: {
+          orderId: order.id,
+          total: order.total,
+          itemLines: order.items.map((item) => `${item.quantity} × ${item.name}`),
+        },
+      }).catch(() => undefined);
+
+      logPayment("Create COD order completed", { orderId });
+      return {
+        order: { ...order, inventoryStatus: "fulfilled" },
+      };
     }
 
     logPayment("Create order completed", { orderId, paymentMethod: payload.paymentMethod });

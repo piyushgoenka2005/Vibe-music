@@ -367,6 +367,9 @@ export default function CheckoutSummary({
               <CheckoutStaticPayButton
                 disabled={paymentAction.disabled}
                 loading={paymentAction.loading}
+                loadingLabel={paymentAction.loadingLabel ?? "Placing COD order…"}
+                label="Place COD Order"
+                hint="Pay with cash or UPI when your order arrives"
                 onClick={paymentAction.onPay}
               />
             )}

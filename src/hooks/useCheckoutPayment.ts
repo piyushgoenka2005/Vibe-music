@@ -176,12 +176,24 @@ export function useCheckoutPayment({
 
     isProcessingRef.current = true;
     setIsProcessing(true);
-    setProcessingLabel("Creating order…");
+    setProcessingLabel(paymentMethod === "cod" ? "Placing COD order…" : "Creating order…");
     let pendingOrderId: string | null = null;
     let pendingTrackingToken: string | undefined;
 
     try {
       const payload = buildPayload();
+
+      if (payload.paymentMethod === "cod") {
+        const orderResponse = await createPaymentOrder(payload);
+        pendingOrderId = orderResponse.orderId;
+        pendingTrackingToken = orderResponse.trackingToken;
+        if (orderResponse.order) {
+          cacheOrderForConfirmation(orderResponse.order, { checkoutMode });
+        }
+        setProcessingLabel("Redirecting…");
+        goToOrderConfirmation(orderResponse.orderId, orderResponse.trackingToken, email);
+        return;
+      }
 
       const key = orderPayloadKey(payload);
       const prefetched = prefetchRef.current?.key === key ? prefetchRef.current.promise : null;
@@ -328,6 +340,7 @@ export function useCheckoutPayment({
   }, [
     disabled,
     isProcessing,
+    paymentMethod,
     buildPayload,
     email,
     phone,

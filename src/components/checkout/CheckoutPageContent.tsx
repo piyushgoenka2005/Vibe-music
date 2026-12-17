@@ -168,6 +168,7 @@ export default function CheckoutPageContent() {
     razorpayIssue?: string | null;
     demoPaymentsAllowed: boolean;
     onlinePaymentsAvailable: boolean;
+    codAvailable?: boolean;
   } | null>(null);
   const [capabilitiesStatus, setCapabilitiesStatus] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -238,6 +239,7 @@ export default function CheckoutPageContent() {
   const placesAutocomplete = checkoutCapabilities?.placesAutocomplete ?? false;
   const onlinePaymentsAvailable =
     checkoutCapabilities !== null ? checkoutCapabilities.onlinePaymentsAvailable : true;
+  const codAvailable = checkoutCapabilities?.codAvailable ?? true;
   const razorpayIssue =
     checkoutCapabilities?.onlinePaymentsAvailable === false
       ? (checkoutCapabilities.razorpayIssue ?? "Razorpay is not configured on this store.")
@@ -296,7 +298,9 @@ export default function CheckoutPageContent() {
     [appliedCoupon, checkoutCouponLines, couponInvalidReason],
   );
 
-  const effectivePaymentMethod: PaymentMethod = "razorpay";
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("razorpay");
+  const effectivePaymentMethod: PaymentMethod =
+    !onlinePaymentsAvailable && codAvailable ? "cod" : paymentMethod;
 
   const buyerState = resolvedAddress?.state ?? "Maharashtra";
   const email = (user?.email ?? guestEmail).trim().toLowerCase();
@@ -702,7 +706,9 @@ export default function CheckoutPageContent() {
                 onlineChannel={onlineChannel}
                 setOnlineChannel={setOnlineChannel}
                 effectivePaymentMethod={effectivePaymentMethod}
+                setPaymentMethod={setPaymentMethod}
                 onlinePaymentsAvailable={onlinePaymentsAvailable}
+                codAvailable={codAvailable}
                 paymentCapabilitiesLoading={
                   capabilitiesStatus === "loading" && !onlinePaymentsAvailable
                 }

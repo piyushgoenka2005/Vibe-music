@@ -62,7 +62,7 @@ async function postHandler(request: Request) {
           customerPhone: body.customerPhone?.trim() || body.shippingAddress.phone?.trim(),
           buyerState: body.buyerState || body.shippingAddress.state,
           couponDiscount,
-          paymentMethod: "razorpay",
+          paymentMethod: body.paymentMethod,
         };
 
         const { order, razorpayOrderId, keyId } = await createOrder(payload, sessionUser?.uid);
@@ -72,6 +72,15 @@ async function postHandler(request: Request) {
           hasRazorpayOrderId: Boolean(razorpayOrderId),
         });
 
+        if (payload.paymentMethod === "cod") {
+          return NextResponse.json({
+            orderId: order.id,
+            trackingToken: order.trackingToken,
+            paymentMethod: "cod",
+            order,
+          });
+        }
+
         if (!razorpayOrderId || !keyId) {
           return NextResponse.json({ error: "Unable to create Razorpay order" }, { status: 500 });
         }
@@ -79,6 +88,7 @@ async function postHandler(request: Request) {
         return NextResponse.json({
           orderId: order.id,
           trackingToken: order.trackingToken,
+          paymentMethod: "razorpay",
           razorpayOrderId,
           amount: toPaise(order.total),
           currency: "INR",

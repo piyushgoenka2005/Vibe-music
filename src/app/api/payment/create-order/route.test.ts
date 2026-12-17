@@ -177,4 +177,33 @@ describe("POST /api/payment/create-order", () => {
     const body = await res.json();
     expect(body.error).toBe("Payment gateway: Amount exceeds maximum limit");
   });
+
+  it("creates COD orders without requiring Razorpay credentials", async () => {
+    vi.mocked(createOrder).mockResolvedValueOnce({
+      order: {
+        id: "VM-COD-1",
+        total: 17700,
+        trackingToken: "cod_tok",
+        paymentMethod: "cod",
+        paymentStatus: "cod_pending",
+        status: "confirmed",
+      } as Awaited<ReturnType<typeof createOrder>>["order"],
+    });
+
+    const res = await POST(
+      makePostRequest({
+        items: [{ productId: "prod-l15-test", quantity: 1 }],
+        email: "buyer@example.com",
+        paymentMethod: "cod",
+        shippingAddress,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.orderId).toBe("VM-COD-1");
+    expect(body.paymentMethod).toBe("cod");
+    expect(body.trackingToken).toBe("cod_tok");
+    expect(body.order?.paymentStatus).toBe("cod_pending");
+  });
 });

@@ -52,8 +52,8 @@ describe("checkout validations", () => {
     expect(parsed.success).toBe(false);
   });
 
-  it("rejects non-razorpay payment methods", () => {
-    const parsed = createOrderSchema.safeParse({
+  it("accepts cod payment method and rejects unsupported methods", () => {
+    const base = {
       items: [
         {
           productId: "p1",
@@ -69,9 +69,9 @@ describe("checkout validations", () => {
         postalCode: "700001",
         country: "IN",
       },
-      paymentMethod: "cod",
-    });
-    expect(parsed.success).toBe(false);
+    };
+    expect(createOrderSchema.safeParse({ ...base, paymentMethod: "cod" }).success).toBe(true);
+    expect(createOrderSchema.safeParse({ ...base, paymentMethod: "crypto" }).success).toBe(false);
   });
 
   it("requires verify-payment signature fields", () => {

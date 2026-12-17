@@ -377,8 +377,10 @@ export function ReviewStep({
 interface PaymentStepProps {
   onlineChannel: OnlinePaymentChannel;
   setOnlineChannel: (ch: OnlinePaymentChannel) => void;
-  effectivePaymentMethod: "razorpay";
+  effectivePaymentMethod: "razorpay" | "cod";
+  setPaymentMethod: (method: "razorpay" | "cod") => void;
   onlinePaymentsAvailable: boolean;
+  codAvailable?: boolean;
   paymentCapabilitiesLoading?: boolean;
   razorpayIssue?: string | null;
   resolvedAddress: ShippingAddress | null;
@@ -395,7 +397,9 @@ export function PaymentStep({
   onlineChannel,
   setOnlineChannel,
   effectivePaymentMethod,
+  setPaymentMethod,
   onlinePaymentsAvailable,
+  codAvailable = true,
   paymentCapabilitiesLoading = false,
   razorpayIssue,
   resolvedAddress,
@@ -408,21 +412,24 @@ export function PaymentStep({
   payError,
 }: PaymentStepProps) {
   const canPay =
-    onlinePaymentsAvailable && Boolean(resolvedAddress) && hasValidContact && !payDisabled;
+    (effectivePaymentMethod === "cod" ? codAvailable : onlinePaymentsAvailable) &&
+    Boolean(resolvedAddress) &&
+    hasValidContact &&
+    !payDisabled;
 
   return (
     <>
       <h2 className="checkout-panel__title">Payment Method</h2>
       <p className="checkout-panel__lead">
-        Choose how you&apos;d like to pay. All online payments are processed securely through
-        Razorpay.
+        Choose how you&apos;d like to pay — instant online payment via Razorpay or Cash on Delivery.
       </p>
 
       <CheckoutPaymentMethods
+        codAvailable={codAvailable}
         onlineChannel={onlineChannel}
         onlinePaymentsAvailable={onlinePaymentsAvailable}
         onOnlineChannelChange={setOnlineChannel}
-        onPaymentMethodChange={() => undefined}
+        onPaymentMethodChange={setPaymentMethod}
         paymentMethod={effectivePaymentMethod}
       />
 
@@ -432,7 +439,9 @@ export function PaymentStep({
         </p>
       ) : null}
 
-      {!paymentCapabilitiesLoading && !onlinePaymentsAvailable ? (
+      {!paymentCapabilitiesLoading &&
+      !onlinePaymentsAvailable &&
+      effectivePaymentMethod === "razorpay" ? (
         <p className="checkout-panel__alert" role="alert">
           <strong>Online payments unavailable:</strong>{" "}
           {razorpayIssue ??
@@ -461,11 +470,16 @@ export function PaymentStep({
         <CheckoutGlassButton
           variant="solid"
           disabled={!canPay || payLoading}
-          onMouseEnter={preloadRazorpayCheckout}
-          onTouchStart={preloadRazorpayCheckout}
+          onMouseEnter={effectivePaymentMethod === "razorpay" ? preloadRazorpayCheckout : undefined}
+          onTouchStart={effectivePaymentMethod === "razorpay" ? preloadRazorpayCheckout : undefined}
           onClick={() => void onPay()}
         >
-          {payLoading ? (payLoadingLabel ?? "Opening Razorpay…") : getPanelPayLabel(onlineChannel)}
+          {payLoading
+            ? (payLoadingLabel ??
+              (effectivePaymentMethod === "cod" ? "Placing order…" : "Opening Razorpay…"))
+            : effectivePaymentMethod === "cod"
+              ? "Place COD Order"
+              : getPanelPayLabel(onlineChannel)}
         </CheckoutGlassButton>
       </div>
     </>

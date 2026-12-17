@@ -141,6 +141,8 @@ export interface CreateOrderPayload {
 export interface CreateRazorpayOrderResponse {
   orderId: string;
   trackingToken?: string;
+  paymentMethod?: PaymentMethod;
+  order?: Order;
   demoMode?: boolean;
   razorpayOrderId?: string;
   amount?: number;

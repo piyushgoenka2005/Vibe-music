@@ -2,7 +2,7 @@
 
 import type { ComponentType } from "react";
 import { PAYMENT_TRUST_BADGES } from "@/data/trustSignals";
-import { Check, CreditCard, Landmark, Lock } from "lucide-react";
+import { Banknote, Check, CreditCard, Landmark, Lock } from "lucide-react";
 import { GlassEffect, GlassEffectButton } from "@/components/ui/liquid-glass";
 import { UpiIcon } from "@/components/checkout/UpiIcon";
 import type { PaymentMethod } from "@/types/order";
@@ -16,6 +16,8 @@ interface CheckoutPaymentMethodsProps {
   onOnlineChannelChange: (channel: OnlinePaymentChannel) => void;
   /** When false, online/Razorpay cannot be selected. */
   onlinePaymentsAvailable?: boolean;
+  /** When true, Cash on Delivery is selectable. */
+  codAvailable?: boolean;
 }
 
 type ChannelIcon = ComponentType<{ size?: number }>;
@@ -125,6 +127,7 @@ export default function CheckoutPaymentMethods({
   onPaymentMethodChange,
   onOnlineChannelChange,
   onlinePaymentsAvailable = true,
+  codAvailable = true,
 }: CheckoutPaymentMethodsProps) {
   return (
     <div className="checkout-pay-stage">
@@ -174,15 +177,31 @@ export default function CheckoutPaymentMethods({
             </div>
           ) : null}
 
+          {codAvailable ? (
+            <div className="checkout-pay-methods__primary">
+              <PaymentGlassCard
+                icon={Banknote}
+                onClick={() => onPaymentMethodChange("cod")}
+                selected={paymentMethod === "cod"}
+                subtitle="Pay with cash or UPI at your doorstep upon delivery"
+                tags={["Cash", "UPI on Delivery"]}
+                title="Cash on Delivery (COD)"
+                wide
+              />
+            </div>
+          ) : null}
+
           <div className="checkout-pay-methods__trust">
             <span>
               <Lock size={12} strokeWidth={2} aria-hidden />
               {PAYMENT_TRUST_BADGES[0]}
             </span>
             <span>
-              {onlinePaymentsAvailable
-                ? PAYMENT_TRUST_BADGES[1]
-                : "Contact support to complete payment"}
+              {paymentMethod === "cod"
+                ? "Order confirmed immediately · Pay on delivery"
+                : onlinePaymentsAvailable
+                  ? PAYMENT_TRUST_BADGES[1]
+                  : "Select Cash on Delivery or contact support"}
             </span>
           </div>
         </div>
