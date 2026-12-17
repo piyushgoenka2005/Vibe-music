@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FooterConfig } from "@/app/api/admin/footer/route";
 import { BRAND } from "@/lib/brand";
 import { ROUTES } from "@/lib/routes";
@@ -28,6 +28,7 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
   const [marketingConsent, setMarketingConsent] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const year = new Date().getFullYear();
+  const queryClient = useQueryClient();
   const { data: footerData } = useQuery<{ config: FooterConfig }>({
     queryKey: ["public-footer"],
     queryFn: async () => {
@@ -35,10 +36,29 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
       if (!res.ok) throw new Error("Failed to load footer");
       return res.json() as Promise<{ config: FooterConfig }>;
     },
-    staleTime: 15_000,
+    staleTime: 5_000,
     refetchOnWindowFocus: true,
   });
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("vibe-footer-updates");
+    channel.onmessage = () => {
+      void queryClient.invalidateQueries({ queryKey: ["public-footer"] });
+    };
+    return () => {
+      channel.close();
+    };
+  }, [queryClient]);
+
   const footerSections = buildFooterSections(legal, footerData?.config);
+  const newsletterTitle = footerData?.config?.newsletter?.title?.trim() || "Inside Vibe Music";
+  const newsletterDescription =
+    footerData?.config?.newsletter?.description?.trim() ||
+    "Subscribe for the latest product drops, restock alerts, and exclusive deals from India's trusted gear destination.";
+  const newsletterConsentLabel =
+    footerData?.config?.newsletter?.consentLabel?.trim() ||
+    "Email me about new gear, restocks, and Vibe Music updates.";
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -203,12 +223,9 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
             >
               <div className="site-footer-newsletter__header">
                 <h2 id="footer-newsletter-title" className="site-footer-newsletter__title">
-                  Inside Vibe Music
+                  {newsletterTitle}
                 </h2>
-                <p className="site-footer-newsletter__body">
-                  Subscribe for the latest product drops, restock alerts, and exclusive deals from
-                  India&apos;s trusted gear destination.
-                </p>
+                <p className="site-footer-newsletter__body">{newsletterDescription}</p>
               </div>
 
               <form className="site-footer-newsletter__form" onSubmit={onNewsletterSubmit}>
@@ -271,7 +288,7 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
                     onChange={(event) => setMarketingConsent(event.target.checked)}
                     disabled={submitting}
                   />
-                  <span>Email me about new gear, restocks, and Vibe Music updates.</span>
+                  <span>{newsletterConsentLabel}</span>
                 </label>
               </form>
             </section>

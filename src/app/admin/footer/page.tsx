@@ -31,10 +31,18 @@ interface EditLinkModalState {
   isActive: boolean;
 }
 
+interface EditSectionModalState {
+  sectionId: string | null; // null means new section
+  label: string;
+  isActive: boolean;
+  showLegalNotes: boolean;
+}
+
 function FooterManagementContent({ canWrite }: { canWrite: boolean }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<FooterConfig | null>(null);
   const [modalState, setModalState] = useState<EditLinkModalState | null>(null);
+  const [sectionModal, setSectionModal] = useState<EditSectionModalState | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
@@ -56,9 +64,15 @@ function FooterManagementContent({ canWrite }: { canWrite: boolean }) {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin-footer"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-footer"] });
+      void queryClient.invalidateQueries({ queryKey: ["public-footer"] });
+      if (typeof BroadcastChannel !== "undefined") {
+        const channel = new BroadcastChannel("vibe-footer-updates");
+        channel.postMessage({ updatedAt: Date.now() });
+        channel.close();
+      }
       setDraft(null);
-      useToastStore.getState().show("Footer configuration saved successfully!", "success");
+      useToastStore.getState().show("Footer configuration saved and published live!", "success");
     },
     onError: (err) => {
       useToastStore
@@ -93,6 +107,97 @@ function FooterManagementContent({ canWrite }: { canWrite: boolean }) {
       ...prev,
       followSectionEnabled: !prev.followSectionEnabled,
     }));
+  }
+
+  function moveSection(index: number, direction: -1 | 1) {
+    updateConfig((prev) => {
+      const nextSections = [...prev.sections];
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= nextSections.length) return prev;
+      const [moved] = nextSections.splice(index, 1);
+      nextSections.splice(targetIndex, 0, moved);
+      return {
+        ...prev,
+        sections: nextSections.map((sec, idx) => ({ ...sec, sortOrder: idx })),
+      };
+    });
+  }
+
+  function toggleSectionActive(sectionId: string) {
+    updateConfig((prev) => ({
+      ...prev,
+      sections: prev.sections.map((sec) =>
+        sec.id === sectionId ? { ...sec, isActive: sec.isActive === false } : sec,
+      ),
+    }));
+  }
+
+  function deleteSection(sectionId: string) {
+    updateConfig((prev) => ({
+      ...prev,
+      sections: prev.sections
+        .filter((sec) => sec.id !== sectionId)
+        .map((sec, idx) => ({ ...sec, sortOrder: idx })),
+    }));
+  }
+
+  function openAddSectionModal() {
+    const nextNum = String((config?.sections.length ?? 0) + 1).padStart(2, "0");
+    setSectionModal({
+      sectionId: null,
+      label: `${nextNum} / New Section`,
+      isActive: true,
+      showLegalNotes: false,
+    });
+  }
+
+  function saveModalSection() {
+    if (!sectionModal) return;
+    const trimmedLabel = sectionModal.label.trim();
+    if (!trimmedLabel) {
+      useToastStore.getState().show("Section title is required", "error");
+      return;
+    }
+
+    updateConfig((prev) => {
+      if (sectionModal.sectionId === null) {
+        const slugBase = trimmedLabel
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+        const newId = `${slugBase || "section"}-${Date.now()}`;
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: newId,
+              label: trimmedLabel,
+              sortOrder: prev.sections.length,
+              isActive: sectionModal.isActive,
+              showLegalNotes: sectionModal.showLegalNotes,
+              links: [],
+            },
+          ],
+        };
+      }
+
+      return {
+        ...prev,
+        sections: prev.sections.map((sec) =>
+          sec.id === sectionModal.sectionId
+            ? {
+                ...sec,
+                label: trimmedLabel,
+                isActive: sectionModal.isActive,
+                showLegalNotes: sectionModal.showLegalNotes,
+              }
+            : sec,
+        ),
+      };
+    });
+
+    setSectionModal(null);
   }
 
   function moveLink(sectionId: string, index: number, direction: -1 | 1) {
@@ -473,54 +578,264 @@ function FooterManagementContent({ canWrite }: { canWrite: boolean }) {
                 />
               </div>
             </div>
+            <div>
+              <label style={{ fontSize: "0.75rem", color: "var(--admin-muted)", display: "block" }}>
+                Business Address
+              </label>
+              <textarea
+                rows={2}
+                className="admin-input"
+                style={{ width: "100%", fontSize: "0.8125rem", resize: "vertical" }}
+                value={config.businessIdentity.address}
+                disabled={!canWrite}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateConfig((prev) => ({
+                    ...prev,
+                    businessIdentity: { ...prev.businessIdentity, address: val },
+                  }));
+                }}
+              />
+            </div>
+            <div>
+              <label style={{ fontSize: "0.75rem", color: "var(--admin-muted)", display: "block" }}>
+                Grievance Redressal Note
+              </label>
+              <input
+                type="text"
+                className="admin-input"
+                style={{ width: "100%", fontSize: "0.8125rem" }}
+                placeholder="Grievance redressal: Acknowledgement within 48 hours, resolution within 30 days."
+                value={config.businessIdentity.grievanceRedressalText ?? ""}
+                disabled={!canWrite}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateConfig((prev) => ({
+                    ...prev,
+                    businessIdentity: {
+                      ...prev.businessIdentity,
+                      grievanceRedressalText: val,
+                    },
+                  }));
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Newsletter Copy Settings */}
+      <div className="admin-card" style={{ marginBottom: "1.5rem" }}>
+        <h3 style={{ fontSize: "1rem", fontWeight: 600, margin: "0 0 0.75rem" }}>
+          Newsletter & Consent Copy
+        </h3>
+        <div className="admin-grid admin-grid--3" style={{ gap: "0.75rem" }}>
+          <div>
+            <label style={{ fontSize: "0.75rem", color: "var(--admin-muted)", display: "block" }}>
+              Heading
+            </label>
+            <input
+              type="text"
+              className="admin-input"
+              style={{ width: "100%", fontSize: "0.8125rem" }}
+              value={config.newsletter?.title ?? "Inside Vibe Music"}
+              disabled={!canWrite}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateConfig((prev) => ({
+                  ...prev,
+                  newsletter: {
+                    title: val,
+                    description: prev.newsletter?.description ?? "",
+                    consentLabel: prev.newsletter?.consentLabel ?? "",
+                  },
+                }));
+              }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: "0.75rem", color: "var(--admin-muted)", display: "block" }}>
+              Subheading
+            </label>
+            <input
+              type="text"
+              className="admin-input"
+              style={{ width: "100%", fontSize: "0.8125rem" }}
+              value={config.newsletter?.description ?? ""}
+              disabled={!canWrite}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateConfig((prev) => ({
+                  ...prev,
+                  newsletter: {
+                    title: prev.newsletter?.title ?? "Inside Vibe Music",
+                    description: val,
+                    consentLabel: prev.newsletter?.consentLabel ?? "",
+                  },
+                }));
+              }}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: "0.75rem", color: "var(--admin-muted)", display: "block" }}>
+              Consent Checkbox Label
+            </label>
+            <input
+              type="text"
+              className="admin-input"
+              style={{ width: "100%", fontSize: "0.8125rem" }}
+              value={
+                config.newsletter?.consentLabel ??
+                "Email me about new gear, restocks, and Vibe Music updates."
+              }
+              disabled={!canWrite}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateConfig((prev) => ({
+                  ...prev,
+                  newsletter: {
+                    title: prev.newsletter?.title ?? "Inside Vibe Music",
+                    description: prev.newsletter?.description ?? "",
+                    consentLabel: val,
+                  },
+                }));
+              }}
+            />
           </div>
         </div>
       </div>
 
       {/* Sections and Links Builder */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: "1rem",
+        }}
+      >
+        <div>
+          <h3 style={{ fontSize: "1rem", fontWeight: 700, margin: 0 }}>
+            Footer Columns ({config.sections.length})
+          </h3>
+          <p style={{ fontSize: "0.8125rem", color: "var(--admin-muted)", margin: "0.2rem 0 0" }}>
+            Add, rename, reorder, hide, or delete sections (01, 02, 03, 04, 05, 06, ...) and their
+            links.
+          </p>
+        </div>
+        {canWrite && (
+          <button
+            type="button"
+            className="admin-btn admin-btn--primary"
+            onClick={openAddSectionModal}
+          >
+            <Plus size={16} /> Add Section
+          </button>
+        )}
+      </div>
+
       <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-        {config.sections.map((section) => (
+        {config.sections.map((section, sectionIndex) => (
           <div key={section.id} className="admin-card" style={{ padding: 0, overflow: "hidden" }}>
             <div
               style={{
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem",
                 padding: "1rem 1.25rem",
                 borderBottom: "1px solid var(--admin-border)",
                 background: "var(--admin-surface-2)",
               }}
             >
-              <div>
+              <div
+                style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}
+              >
                 <span style={{ fontWeight: 700, fontSize: "0.9375rem" }}>{section.label}</span>
-                <span
-                  style={{
-                    fontSize: "0.75rem",
-                    color: "var(--admin-muted)",
-                    marginLeft: "0.75rem",
-                  }}
-                >
+                <span style={{ fontSize: "0.75rem", color: "var(--admin-muted)" }}>
                   ({section.links.length} links)
                 </span>
-              </div>
-              {canWrite && (
                 <button
                   type="button"
-                  className="admin-btn admin-btn--secondary"
-                  style={{ padding: "0.3rem 0.65rem", fontSize: "0.8125rem" }}
-                  onClick={() =>
-                    setModalState({
-                      sectionId: section.id,
-                      linkIndex: null,
-                      label: "",
-                      url: "",
-                      external: false,
-                      isActive: true,
-                    })
-                  }
+                  className={`admin-badge ${section.isActive !== false ? "admin-badge--success" : "admin-badge--neutral"}`}
+                  style={{ cursor: canWrite ? "pointer" : "default" }}
+                  onClick={() => canWrite && toggleSectionActive(section.id)}
                 >
-                  <Plus size={14} /> Add Link
+                  {section.isActive !== false ? "Active" : "Hidden"}
                 </button>
+                {(section.showLegalNotes === true ||
+                  (section.showLegalNotes === undefined && section.id === "legal")) && (
+                  <span className="admin-badge admin-badge--neutral">Includes Legal Notes</span>
+                )}
+              </div>
+              {canWrite && (
+                <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--ghost"
+                    disabled={sectionIndex === 0}
+                    onClick={() => moveSection(sectionIndex, -1)}
+                    style={{ padding: "0.3rem" }}
+                    title="Move Section Up"
+                  >
+                    <ArrowUp size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--ghost"
+                    disabled={sectionIndex === config.sections.length - 1}
+                    onClick={() => moveSection(sectionIndex, 1)}
+                    style={{ padding: "0.3rem" }}
+                    title="Move Section Down"
+                  >
+                    <ArrowDown size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--ghost"
+                    onClick={() =>
+                      setSectionModal({
+                        sectionId: section.id,
+                        label: section.label,
+                        isActive: section.isActive !== false,
+                        showLegalNotes:
+                          section.showLegalNotes === true ||
+                          (section.showLegalNotes === undefined && section.id === "legal"),
+                      })
+                    }
+                    style={{ padding: "0.3rem" }}
+                    title="Edit Section"
+                  >
+                    <Edit2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--danger"
+                    onClick={() => deleteSection(section.id)}
+                    style={{ padding: "0.3rem 0.5rem" }}
+                    title="Delete Section"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--secondary"
+                    style={{ padding: "0.3rem 0.65rem", fontSize: "0.8125rem" }}
+                    onClick={() =>
+                      setModalState({
+                        sectionId: section.id,
+                        linkIndex: null,
+                        label: "",
+                        url: "",
+                        external: false,
+                        isActive: true,
+                      })
+                    }
+                  >
+                    <Plus size={14} /> Add Link
+                  </button>
+                </div>
               )}
             </div>
 
@@ -643,6 +958,121 @@ function FooterManagementContent({ canWrite }: { canWrite: boolean }) {
           </div>
         ))}
       </div>
+
+      {/* Modal Dialog for Add/Edit Section */}
+      {sectionModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: "1rem",
+          }}
+        >
+          <div
+            className="admin-card"
+            style={{
+              width: "100%",
+              maxWidth: "460px",
+              boxShadow: "0 20px 25px -5px rgba(0,0,0,0.5)",
+            }}
+          >
+            <h3 style={{ fontSize: "1.125rem", fontWeight: 700, margin: "0 0 1rem" }}>
+              {sectionModal.sectionId === null ? "Add Footer Section" : "Edit Footer Section"}
+            </h3>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              <div>
+                <label
+                  style={{
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                    display: "block",
+                    marginBottom: "0.25rem",
+                  }}
+                >
+                  Section Heading
+                </label>
+                <input
+                  type="text"
+                  className="admin-input"
+                  style={{ width: "100%" }}
+                  placeholder="e.g. 05 / Resources"
+                  value={sectionModal.label}
+                  onChange={(e) => setSectionModal({ ...sectionModal, label: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                    fontSize: "0.875rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={sectionModal.isActive}
+                    onChange={(e) =>
+                      setSectionModal({ ...sectionModal, isActive: e.target.checked })
+                    }
+                  />
+                  Visible on storefront
+                </label>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                    fontSize: "0.875rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={sectionModal.showLegalNotes}
+                    onChange={(e) =>
+                      setSectionModal({ ...sectionModal, showLegalNotes: e.target.checked })
+                    }
+                  />
+                  Show Legal &amp; Grievance block under this section
+                </label>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: "0.75rem",
+                  marginTop: "0.75rem",
+                }}
+              >
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--secondary"
+                  onClick={() => setSectionModal(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--primary"
+                  onClick={saveModalSection}
+                >
+                  {sectionModal.sectionId === null ? "Add Section" : "Update Section"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Dialog for Add/Edit Link */}
       {modalState && (

@@ -827,8 +827,7 @@ body.is-landing-page .storefront-main + .site-footer.site-footer--layered .site-
   }
 
   .site-footer-accordion-group {
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-    grid-auto-flow: column;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   }
 
   .site-footer-base {
