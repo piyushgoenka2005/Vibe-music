@@ -6,14 +6,39 @@ import { formatMailboxFrom } from "@/lib/server/email/mailboxes";
 import { sendMail } from "@/lib/server/email/smtp";
 import type { Order } from "@/types/order";
 
+function formatEta(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export async function sendShipmentUpdateEmail(input: {
   order: Order;
   trackingNumber: string;
   carrier?: string | null;
   carrierName?: string | null;
   status?: string | null;
+  estimatedDelivery?: string | null;
+  eventTitle?: string | null;
+  eventDescription?: string | null;
+  location?: string | null;
 }): Promise<boolean> {
-  const { order, trackingNumber, carrier, carrierName, status } = input;
+  const {
+    order,
+    trackingNumber,
+    carrier,
+    carrierName,
+    status,
+    estimatedDelivery,
+    eventTitle,
+    eventDescription,
+    location,
+  } = input;
   const email = order.email?.trim();
   if (!email) return false;
 
@@ -24,6 +49,7 @@ export async function sendShipmentUpdateEmail(input: {
   const trackUrl = `${BRAND.siteUrl}/track-order?${trackParams.toString()}`;
   const carrierLabel = (carrierName || carrier || "carrier").trim();
   const statusLabel = (status || "updated").trim();
+  const etaLabel = formatEta(estimatedDelivery);
   const name = order.customerName ?? order.shippingAddress.name ?? "there";
 
   const result = await sendMail({
@@ -39,8 +65,11 @@ export async function sendShipmentUpdateEmail(input: {
         <p>
           <strong>Tracking:</strong> ${trackingNumber}<br/>
           <strong>Carrier:</strong> ${carrierLabel}<br/>
-          <strong>Status:</strong> ${statusLabel}
+          <strong>Status:</strong> ${statusLabel}${eventTitle ? ` (${eventTitle})` : ""}<br/>
+          ${location ? `<strong>Location:</strong> ${location}<br/>` : ""}
+          ${etaLabel ? `<strong>Estimated arrival:</strong> ${etaLabel}<br/>` : ""}
         </p>
+        ${eventDescription ? `<p style="color:#444">${eventDescription}</p>` : ""}
         <p>
           <a href="${trackUrl}" style="display:inline-block;background:#1a3a8f;color:#fff;padding:12px 20px;text-decoration:none;border-radius:6px">
             Track your order
@@ -49,7 +78,18 @@ export async function sendShipmentUpdateEmail(input: {
         <p style="font-size:13px;color:#666">Questions? Reply to this email or write to ${formatMailboxFrom("support")}.</p>
       </div>
     `,
-    text: `Shipment update for ${formatOrderIdDisplay(order.id)}\nTracking: ${trackingNumber}\nCarrier: ${carrierLabel}\nStatus: ${statusLabel}\nTrack: ${trackUrl}`,
+    text: [
+      `Shipment update for ${formatOrderIdDisplay(order.id)}`,
+      `Tracking: ${trackingNumber}`,
+      `Carrier: ${carrierLabel}`,
+      `Status: ${statusLabel}${eventTitle ? ` (${eventTitle})` : ""}`,
+      location ? `Location: ${location}` : null,
+      etaLabel ? `Estimated arrival: ${etaLabel}` : null,
+      eventDescription ? `Details: ${eventDescription}` : null,
+      `Track: ${trackUrl}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
   });
 
   if (!result.ok) {

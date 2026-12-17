@@ -4,6 +4,7 @@ import {
   notifyOrderRefunded,
   notifyOrderStatusChanged,
 } from "@/lib/server/orderNotificationService";
+import { syncShipmentForOrderStatus } from "@/lib/server/shipmentService";
 import { prisma } from "@/lib/db/prisma";
 import type { Prisma } from "@prisma/client";
 
@@ -188,6 +189,9 @@ export async function updateOrderAdmin(
   }
 
   if (patch.status && patch.status !== existingOrder.status) {
+    await syncShipmentForOrderStatus(updatedOrder, patch.status, actor.email).catch(
+      () => undefined,
+    );
     if (patch.status === "refunded") {
       void notifyOrderRefunded(updatedOrder);
     } else {

@@ -21,6 +21,119 @@ import { carrierLabel, shipmentStatusLabel, SHIPMENT_STATUS_LABELS } from "@/typ
 import type { OrderTracking } from "@/types/orderTracking";
 import { toOrderTracking } from "@/types/orderTracking";
 
+const SHIPMENT_LEAD_DAYS: Record<string, number> = {
+  overnight: 1,
+  express: 2,
+  standard: 5,
+};
+
+export function computeTentativeDeliveryIso(
+  shippingMethod?: string | null,
+  fromIso?: string,
+): string {
+  const days = SHIPMENT_LEAD_DAYS[shippingMethod ?? "standard"] ?? 5;
+  const base = fromIso ? new Date(fromIso) : new Date();
+  const eta = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+  eta.setHours(18, 0, 0, 0);
+  return eta.toISOString();
+}
+
+export async function ensureOrderShipmentInitialized(
+  order: Order,
+  actor = "system",
+): Promise<{ shipment: Shipment; events: TrackingEvent[] }> {
+  const existing = await getShipmentByOrderId(order.id);
+  if (existing) {
+    const events = await getTrackingEventsByOrderId(order.id).catch(() => [] as TrackingEvent[]);
+    return { shipment: existing, events };
+  }
+
+  const now = new Date().toISOString();
+  const estimatedDelivery = computeTentativeDeliveryIso(
+    order.shippingMethod,
+    order.createdAt || now,
+  );
+  const shipment = await upsertShipmentRecord(order.id, {
+    trackingNumber: `VM-${order.id}`,
+    carrier: "delhivery",
+    carrierName: "Vibe Music Dispatch",
+    status: "pending",
+    estimatedDelivery,
+    shippedAt: null,
+    deliveredAt: null,
+  });
+
+  const initialEvent = await createTrackingEventRecord({
+    shipmentId: shipment.id,
+    orderId: order.id,
+    status: "pending",
+    title: "Order placed & confirmed",
+    description:
+      order.paymentMethod === "cod"
+        ? "COD order confirmed and queued for packing and dispatch."
+        : "Payment received — order queued for packing and dispatch.",
+    occurredAt: now,
+    actor,
+  });
+
+  return { shipment, events: [initialEvent] };
+}
+
+export async function syncShipmentForOrderStatus(
+  order: Order,
+  orderStatus: Order["status"],
+  actor: string,
+): Promise<void> {
+  const statusMap: Partial<
+    Record<Order["status"], { status: ShipmentStatus; title: string; description: string }>
+  > = {
+    processing: {
+      status: "label_created",
+      title: "Packed & ready for dispatch",
+      description: "Your order has been packed and shipment label is prepared.",
+    },
+    shipped: {
+      status: "in_transit",
+      title: "Dispatched & in transit",
+      description: "Your shipment has been handed over to the courier and is on the way.",
+    },
+    delivered: {
+      status: "delivered",
+      title: "Delivered",
+      description: "Your order has been delivered.",
+    },
+    cancelled: {
+      status: "returned",
+      title: "Order cancelled",
+      description: "Shipment cancelled following order cancellation.",
+    },
+  };
+
+  const mapped = statusMap[orderStatus];
+  if (!mapped) return;
+
+  const { shipment } = await ensureOrderShipmentInitialized(order, actor);
+  if (shipment.status === mapped.status) return;
+
+  const now = new Date().toISOString();
+  await createTrackingEventRecord({
+    shipmentId: shipment.id,
+    orderId: order.id,
+    status: mapped.status,
+    title: mapped.title,
+    description: mapped.description,
+    occurredAt: now,
+    actor,
+  });
+
+  await updateShipmentStatus(order.id, mapped.status, {
+    shippedAt:
+      shipment.shippedAt ??
+      (mapped.status === "in_transit" || mapped.status === "delivered" ? now : undefined),
+    deliveredAt: mapped.status === "delivered" ? now : undefined,
+  });
+}
+
 function defaultEventTitle(status: ShipmentStatus): string {
   return SHIPMENT_STATUS_LABELS[status] ?? status;
 }

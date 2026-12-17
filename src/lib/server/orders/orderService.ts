@@ -13,6 +13,7 @@ import { resolveShippingChargeWithCoupon } from "@/lib/coupons/couponShipping";
 import { getCouponByCode, incrementCouponUsage } from "@/lib/server/couponService";
 import { getDefaultShippingMethod } from "@/lib/shipping/shippingMethods";
 import { notifyAdminNewOrder } from "@/lib/server/orderNotificationService";
+import { ensureOrderShipmentInitialized } from "@/lib/server/shipmentService";
 import { dispatchLifecycleNotification } from "@/lib/server/notifications";
 import { resolveAuthoritativeShippingCharge } from "@/lib/server/shippingQuoteService";
 import { prisma } from "@/lib/db/prisma";
@@ -272,6 +273,8 @@ export async function createOrder(
           .catch(() => undefined);
       }
 
+      const confirmedOrder: Order = { ...order, inventoryStatus: "fulfilled" };
+      void ensureOrderShipmentInitialized(confirmedOrder).catch(() => undefined);
       void dispatchLifecycleNotification({
         event: "order_confirmed",
         recipient: {
@@ -289,7 +292,7 @@ export async function createOrder(
 
       logPayment("Create COD order completed", { orderId });
       return {
-        order: { ...order, inventoryStatus: "fulfilled" },
+        order: confirmedOrder,
       };
     }
 

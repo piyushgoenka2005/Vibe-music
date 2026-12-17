@@ -8,10 +8,7 @@ import {
 } from "@/lib/server/shipmentService";
 import { notifyUserIfAllowed } from "@/lib/server/notificationRepository";
 import { sendShipmentUpdateEmail } from "@/lib/server/shipmentEmailService";
-import {
-  addTrackingEventSchema,
-  upsertShipmentSchema,
-} from "@/lib/validations/shipment";
+import { addTrackingEventSchema, upsertShipmentSchema } from "@/lib/validations/shipment";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -50,7 +47,7 @@ export async function PUT(request: Request, context: RouteContext) {
         status: parsed.status,
         estimatedDelivery: parsed.estimatedDelivery,
       },
-      admin.email
+      admin.email,
     );
 
     if (order.userId) {
@@ -69,6 +66,7 @@ export async function PUT(request: Request, context: RouteContext) {
       carrier: parsed.carrier,
       carrierName: parsed.carrierName,
       status: parsed.status ?? result.shipment.status,
+      estimatedDelivery: result.shipment.estimatedDelivery,
     });
 
     return NextResponse.json(result);
@@ -96,7 +94,7 @@ export async function POST(request: Request, context: RouteContext) {
         location: parsed.location,
         occurredAt: parsed.occurredAt,
       },
-      admin.email
+      admin.email,
     );
 
     const { shipment } = await getOrderShipmentDetails(id);
@@ -116,6 +114,10 @@ export async function POST(request: Request, context: RouteContext) {
         carrier: shipment.carrier,
         carrierName: shipment.carrierName,
         status: parsed.status || parsed.title,
+        estimatedDelivery: shipment.estimatedDelivery,
+        eventTitle: parsed.title,
+        eventDescription: parsed.description,
+        location: parsed.location,
       });
     }
 

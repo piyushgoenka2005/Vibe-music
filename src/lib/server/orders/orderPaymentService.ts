@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { calculateGST, SELLER_STATE } from "@/lib/gstCalculator";
 import { incrementCouponUsage } from "@/lib/server/couponService";
 import { notifyAdminNewOrder, notifyOrderRefunded } from "@/lib/server/orderNotificationService";
+import { ensureOrderShipmentInitialized } from "@/lib/server/shipmentService";
 import { dispatchLifecycleNotification } from "@/lib/server/notifications";
 import {
   sendServerPurchaseEvent,
@@ -192,6 +193,7 @@ export async function completeOrderPayment(input: {
     return { order: completedOrder, skipped: false };
   });
 
+  void ensureOrderShipmentInitialized(result.order).catch(() => undefined);
   void notifyAdminNewOrder(result.order);
   void dispatchLifecycleNotification({
     event: "order_confirmed",
