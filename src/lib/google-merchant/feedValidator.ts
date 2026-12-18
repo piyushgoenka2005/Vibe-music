@@ -210,7 +210,10 @@ function extractOptionalAttributes(
   return { productHighlights: highlights, color, material, shippingWeight };
 }
 
-export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
+export function validateAndMapFeedProducts(
+  rows: RawFeedProductRow[],
+  categoryOverrides: Record<string, string> = {},
+): {
   items: GoogleMerchantFeedItem[];
   issues: FeedValidationIssue[];
   latestUpdatedAt: string;
@@ -350,7 +353,10 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
       gtin,
       mpn,
       identifierExists: hasIdentifier,
-      googleProductCategory: mapGoogleProductCategory(row.category, row.subcategory),
+      googleProductCategory:
+        categoryOverrides[row.category.trim()] ||
+        categoryOverrides[row.subcategory?.trim() ?? ""] ||
+        mapGoogleProductCategory(row.category, row.subcategory),
       productType,
       productHighlights,
       ...(color ? { color } : {}),

@@ -6,7 +6,9 @@ import { validateAndMapFeedProducts, type RawFeedProductRow } from "./feedValida
 import type { FeedGenerationReport, FeedRunHistoryEntry, GoogleMerchantFeedItem } from "./types";
 
 export const GOOGLE_MERCHANT_FEED_CACHE_KEY = "google-merchant-feed-xml";
+const GOOGLE_MERCHANT_LAST_VALID_CACHE_KEY = "google-merchant-feed-xml-last-valid";
 const FEED_HISTORY_MENU_HANDLE = "google_merchant_feed_history";
+const CATEGORY_MAP_MENU_HANDLE = "google_merchant_category_map";
 const FEED_CACHE_TTL_SECONDS = 3600;
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://vibemusic.in").replace(/\/+$/, "");
 const MERCHANT_ID = process.env.GOOGLE_MERCHANT_ID?.trim() || "5935629558";
@@ -166,12 +168,61 @@ export async function getFeedHistory(): Promise<FeedRunHistoryEntry[]> {
   }
 }
 
+export async function getCategoryMappings(): Promise<Record<string, string>> {
+  if (!isPostgresConfigured()) return {};
+  try {
+    const existing = await prisma.navigationMenu.findUnique({
+      where: { handle: CATEGORY_MAP_MENU_HANDLE },
+      select: { description: true },
+    });
+    return existing?.description
+      ? (JSON.parse(existing.description) as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveCategoryMappings(
+  mappings: Record<string, string>,
+): Promise<Record<string, string>> {
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(mappings)) {
+    const key = k.trim();
+    const val = v.trim();
+    if (key && val) cleaned[key] = val;
+  }
+  if (isPostgresConfigured()) {
+    const now = new Date().toISOString();
+    await prisma.navigationMenu.upsert({
+      where: { handle: CATEGORY_MAP_MENU_HANDLE },
+      create: {
+        handle: CATEGORY_MAP_MENU_HANDLE,
+        name: "Google Merchant Category Mappings",
+        description: JSON.stringify(cleaned),
+        isActive: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      update: {
+        description: JSON.stringify(cleaned),
+        updatedAt: now,
+      },
+    });
+  }
+  await invalidateGoogleMerchantFeedCache();
+  return cleaned;
+}
+
 export async function generateGoogleMerchantFeed(triggeredBy?: string): Promise<{
   xml: string;
   report: FeedGenerationReport;
 }> {
-  const rows = await fetchActiveProductsForFeed();
-  const { items, issues, latestUpdatedAt } = validateAndMapFeedProducts(rows);
+  const [rows, categoryOverrides] = await Promise.all([
+    fetchActiveProductsForFeed(),
+    getCategoryMappings(),
+  ]);
+  const { items, issues, latestUpdatedAt } = validateAndMapFeedProducts(rows, categoryOverrides);
   const xml = buildRssFeedXml(items);
   const xmlErrors = validateXmlSyntax(xml);
   const xmlValid = xmlErrors.length === 0;
@@ -210,11 +261,28 @@ export async function getCachedGoogleMerchantFeed(): Promise<{
   xml: string;
   report: FeedGenerationReport;
 }> {
-  return getCached(
+  const generated = await getCached(
     GOOGLE_MERCHANT_FEED_CACHE_KEY,
     () => generateGoogleMerchantFeed(),
     FEED_CACHE_TTL_SECONDS,
   );
+
+  if (generated.report.xmlValid) {
+    void getCached(
+      GOOGLE_MERCHANT_LAST_VALID_CACHE_KEY,
+      async () => generated,
+      FEED_CACHE_TTL_SECONDS * 24,
+    ).catch(() => undefined);
+    return generated;
+  }
+
+  // Atomic safety: never serve invalid XML over a previously valid feed
+  const fallback = await getCached(
+    GOOGLE_MERCHANT_LAST_VALID_CACHE_KEY,
+    async () => generated,
+    FEED_CACHE_TTL_SECONDS * 24,
+  );
+  return fallback;
 }
 
 export async function invalidateGoogleMerchantFeedCache(): Promise<void> {

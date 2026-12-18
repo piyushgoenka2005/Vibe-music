@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   RefreshCw,
@@ -8,6 +9,9 @@ import {
   AlertTriangle,
   ShoppingBag,
   Download,
+  ShieldCheck,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import AdminGuard from "@/components/admin/AdminGuard";
 import AdminShell from "@/components/admin/AdminShell";
@@ -27,16 +31,42 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
   });
 
   const syncMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (action: "generate" | "validate") =>
       adminMutateJson<{ ok: boolean }>("/api/admin/google-merchant", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
       }),
-    onSuccess: () => {
+    onSuccess: (_data, action) => {
       void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
-      showToast("Google Merchant XML feed regenerated and validated.", "success");
+      showToast(
+        action === "validate"
+          ? "XML feed syntax & catalog validation completed."
+          : "Google Merchant XML feed regenerated.",
+        "success",
+      );
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "Failed to sync feed", "error");
+    },
+  });
+
+  const [newSourceCat, setNewSourceCat] = useState("");
+  const [newGoogleCat, setNewGoogleCat] = useState("");
+
+  const saveMappingsMutation = useMutation({
+    mutationFn: (categoryMappings: Record<string, string>) =>
+      adminMutateJson<{ ok: boolean }>("/api/admin/google-merchant", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryMappings }),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
+      showToast("Google category mappings saved and feed cache refreshed.", "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "Failed to save mappings", "error");
     },
   });
 
@@ -51,7 +81,7 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
     );
   }
 
-  const { auth, dataSource, feed, history } = data;
+  const { auth, dataSource, feed, history, categoryMappings } = data;
 
   function downloadErrorCsv() {
     const header = ["Product ID", "SKU", "Attribute", "Severity", "Reason", "Recommended Action"];
@@ -107,7 +137,7 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
           <a
             href={dataSource.primaryFeedUrl}
             target="_blank"
@@ -117,14 +147,24 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
             <ExternalLink size={15} /> Open XML Feed
           </a>
           {canWrite && (
-            <button
-              type="button"
-              className="admin-btn admin-btn--primary"
-              disabled={syncMutation.isPending}
-              onClick={() => syncMutation.mutate()}
-            >
-              <RefreshCw size={15} /> {syncMutation.isPending ? "Syncing…" : "Sync & Validate Feed"}
-            </button>
+            <>
+              <button
+                type="button"
+                className="admin-btn admin-btn--secondary"
+                disabled={syncMutation.isPending}
+                onClick={() => syncMutation.mutate("validate")}
+              >
+                <ShieldCheck size={15} /> Validate XML
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn--primary"
+                disabled={syncMutation.isPending}
+                onClick={() => syncMutation.mutate("generate")}
+              >
+                <RefreshCw size={15} /> {syncMutation.isPending ? "Running…" : "Generate XML Feed"}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -368,6 +408,98 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
             </tbody>
           </table>
         </div>
+      </div>
+      {/* Editable Google Category Mapping Overrides */}
+      <div className="admin-card" style={{ marginTop: "1.5rem" }}>
+        <h3 style={{ margin: "0 0 0.35rem", fontSize: "0.9375rem", fontWeight: 700 }}>
+          Google Product Category Overrides ({Object.keys(categoryMappings ?? {}).length})
+        </h3>
+        <p style={{ fontSize: "0.8125rem", color: "var(--admin-muted)", margin: "0 0 1rem" }}>
+          Map any Vibe Music category or subcategory to an exact Google product taxonomy path.
+        </p>
+
+        {canWrite && (
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+            <input
+              type="text"
+              className="admin-input"
+              style={{ flex: "1 1 200px", fontSize: "0.8125rem" }}
+              placeholder="Website category (e.g. GUITAR AMPLIFIER)"
+              value={newSourceCat}
+              onChange={(e) => setNewSourceCat(e.target.value)}
+            />
+            <input
+              type="text"
+              className="admin-input"
+              style={{ flex: "2 1 320px", fontSize: "0.8125rem" }}
+              placeholder="Google taxonomy (e.g. Electronics > Audio > Audio Amplifiers)"
+              value={newGoogleCat}
+              onChange={(e) => setNewGoogleCat(e.target.value)}
+            />
+            <button
+              type="button"
+              className="admin-btn admin-btn--primary"
+              disabled={
+                saveMappingsMutation.isPending || !newSourceCat.trim() || !newGoogleCat.trim()
+              }
+              onClick={() => {
+                const updated = {
+                  ...(categoryMappings ?? {}),
+                  [newSourceCat.trim()]: newGoogleCat.trim(),
+                };
+                saveMappingsMutation.mutate(updated, {
+                  onSuccess: () => {
+                    setNewSourceCat("");
+                    setNewGoogleCat("");
+                  },
+                });
+              }}
+            >
+              <Plus size={14} /> Add Mapping
+            </button>
+          </div>
+        )}
+
+        {Object.keys(categoryMappings ?? {}).length > 0 ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            {Object.entries(categoryMappings ?? {}).map(([src, target]) => (
+              <div
+                key={src}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "0.75rem",
+                  padding: "0.5rem 0.75rem",
+                  background: "var(--admin-surface-2)",
+                  borderRadius: "6px",
+                }}
+              >
+                <div style={{ fontSize: "0.8125rem" }}>
+                  <strong>{src}</strong> → <code>{target}</code>
+                </div>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--danger"
+                    style={{ padding: "0.25rem 0.45rem" }}
+                    onClick={() => {
+                      const next = { ...(categoryMappings ?? {}) };
+                      delete next[src];
+                      saveMappingsMutation.mutate(next);
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p style={{ fontSize: "0.8125rem", color: "var(--admin-muted)", margin: 0 }}>
+            Using built-in category taxonomy rules. Add an override above if needed.
+          </p>
+        )}
       </div>
     </div>
   );

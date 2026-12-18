@@ -38,12 +38,24 @@ export function buildProductJsonLd(
   const image = hero ? cdnSeoImageUrl(hero) : undefined;
   const url = `${BRAND.siteUrl}/product/${product.slug}`;
 
+  const specs = Array.isArray(product.specs) ? product.specs : [];
+  const rawGtin = specs
+    .find((s) => /^(gtin|ean|upc|barcode)$/i.test(s.label.trim()))
+    ?.value?.trim();
+  const gtin = rawGtin && /^\d{8,14}$/.test(rawGtin) ? rawGtin : undefined;
+  const rawMpn = specs
+    .find((s) => /^(mpn|model|model number|part number)$/i.test(s.label.trim()))
+    ?.value?.trim();
+  const mpn = rawMpn && !/^VM-/i.test(rawMpn) ? rawMpn.slice(0, 70) : undefined;
+
   return {
     "@context": "https://schema.org",
     "@type": "Product",
     name: product.name,
     description: product.description?.slice(0, 5000) || product.name,
-    sku: selectedVariant?.sku ?? product.id,
+    sku: selectedVariant?.sku ?? product.sku ?? product.id,
+    ...(gtin ? { gtin } : {}),
+    ...(mpn ? { mpn } : {}),
     brand: {
       "@type": "Brand",
       name: product.brand,
