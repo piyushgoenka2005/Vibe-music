@@ -1,0 +1,252 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw, ExternalLink, CheckCircle2, AlertTriangle, ShoppingBag } from "lucide-react";
+import AdminGuard from "@/components/admin/AdminGuard";
+import AdminShell from "@/components/admin/AdminShell";
+import { LoadingState, formatDate } from "@/components/admin/AdminUi";
+import { ErrorState, adminFetchJson, adminMutateJson } from "@/components/admin/AdminQueryState";
+import { useToastStore } from "@/store/toastStore";
+import type { GoogleMerchantDiagnostics } from "@/lib/google-merchant/diagnostics";
+
+function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
+  const queryClient = useQueryClient();
+  const showToast = useToastStore((s) => s.show);
+
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ["admin-google-merchant"],
+    queryFn: () => adminFetchJson<GoogleMerchantDiagnostics>("/api/admin/google-merchant"),
+    staleTime: 30_000,
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: () =>
+      adminMutateJson<{ ok: boolean }>("/api/admin/google-merchant", {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
+      showToast("Google Merchant XML feed regenerated and validated.", "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "Failed to sync feed", "error");
+    },
+  });
+
+  if (isLoading) return <LoadingState />;
+  if (isError || !data) {
+    return (
+      <ErrorState
+        message={error instanceof Error ? error.message : "Unable to load Merchant diagnostics."}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
+    );
+  }
+
+  const { auth, dataSource, feed } = data;
+
+  return (
+    <div className="admin-page">
+      <div
+        className="admin-card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "1rem",
+          marginBottom: "1.5rem",
+        }}
+      >
+        <div>
+          <h2
+            style={{
+              fontSize: "1.125rem",
+              fontWeight: 700,
+              margin: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+            }}
+          >
+            <ShoppingBag size={20} color="var(--admin-accent)" />
+            Google Merchant Center &amp; Feed Diagnostics
+          </h2>
+          <p style={{ color: "var(--admin-muted)", fontSize: "0.8125rem", marginTop: "0.25rem" }}>
+            Automated PostgreSQL → XML RSS 2.0 product feed &amp; Google Customer Reviews opt-in.
+          </p>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+          <a
+            href={dataSource.primaryFeedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="admin-btn admin-btn--secondary"
+          >
+            <ExternalLink size={15} /> Open XML Feed
+          </a>
+          {canWrite && (
+            <button
+              type="button"
+              className="admin-btn admin-btn--primary"
+              disabled={syncMutation.isPending}
+              onClick={() => syncMutation.mutate()}
+            >
+              <RefreshCw size={15} /> {syncMutation.isPending ? "Syncing…" : "Sync & Validate Feed"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Connected Accounts & Feed Summary */}
+      <div className="admin-grid admin-grid--3" style={{ marginBottom: "1.5rem" }}>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Merchant Center ID
+          </p>
+          <p style={{ fontSize: "1.25rem", fontWeight: 700, margin: "0.25rem 0" }}>
+            {dataSource.merchantId}
+          </p>
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            {dataSource.targetCountry} · {dataSource.currency} · {dataSource.contentLanguage}
+          </p>
+        </div>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Google Ads Account
+          </p>
+          <p style={{ fontSize: "1.25rem", fontWeight: 700, margin: "0.25rem 0" }}>
+            {dataSource.googleAdsAccountId}
+          </p>
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            GA4 Property: {dataSource.googleAnalyticsPropertyId}
+          </p>
+        </div>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Merchant API Module
+          </p>
+          <p style={{ fontSize: "1.25rem", fontWeight: 700, margin: "0.25rem 0" }}>
+            {auth.configured ? `Ready (${auth.mode})` : "XML Primary Active"}
+          </p>
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Customer Reviews Opt-In: Enabled on Checkout Success
+          </p>
+        </div>
+      </div>
+
+      {/* Feed Metrics */}
+      <div className="admin-grid admin-grid--4" style={{ marginBottom: "1.5rem" }}>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Total Eligible
+          </p>
+          <p style={{ fontSize: "1.5rem", fontWeight: 700, margin: "0.25rem 0 0" }}>
+            {feed.totalEligible}
+          </p>
+        </div>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Exported to XML
+          </p>
+          <p
+            style={{
+              fontSize: "1.5rem",
+              fontWeight: 700,
+              margin: "0.25rem 0 0",
+              color: "#22c55e",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.35rem",
+            }}
+          >
+            <CheckCircle2 size={18} /> {feed.exportedCount}
+          </p>
+        </div>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Excluded Products
+          </p>
+          <p style={{ fontSize: "1.5rem", fontWeight: 700, margin: "0.25rem 0 0" }}>
+            {feed.excludedCount}
+          </p>
+        </div>
+        <div className="admin-card">
+          <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
+            Last Generated
+          </p>
+          <p style={{ fontSize: "0.875rem", fontWeight: 600, margin: "0.5rem 0 0" }}>
+            {formatDate(feed.lastGeneratedAt)}
+          </p>
+        </div>
+      </div>
+
+      {/* Validation Issues */}
+      <div className="admin-card" style={{ padding: 0, overflow: "hidden" }}>
+        <div
+          style={{
+            padding: "1rem 1.25rem",
+            borderBottom: "1px solid var(--admin-border)",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+          }}
+        >
+          <AlertTriangle size={16} />
+          <h3 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>
+            Feed Validation Issues ({feed.issues.length})
+          </h3>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Product ID</th>
+                <th>SKU</th>
+                <th>Exclusion Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {feed.issues.length === 0 ? (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: "center", padding: "1.5rem" }}>
+                    All eligible active products passed validation.
+                  </td>
+                </tr>
+              ) : (
+                feed.issues.map((issue, idx) => (
+                  <tr key={`${issue.productId}-${idx}`}>
+                    <td>
+                      <code>{issue.productId}</code>
+                    </td>
+                    <td>{issue.sku || "—"}</td>
+                    <td>{issue.reason}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminGoogleMerchantPage() {
+  return (
+    <AdminGuard>
+      {(session) => (
+        <AdminShell admin={session} title="Google Merchant Center">
+          <GoogleMerchantContent
+            canWrite={
+              session.role === "super_admin" ||
+              (session.permissions ?? []).includes("products:write")
+            }
+          />
+        </AdminShell>
+      )}
+    </AdminGuard>
+  );
+}

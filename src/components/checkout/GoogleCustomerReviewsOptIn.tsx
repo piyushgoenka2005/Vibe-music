@@ -35,6 +35,16 @@ export default function GoogleCustomerReviewsOptIn({
     if (!orderId || !email || !estimatedDeliveryDate) return;
     if (renderedOrderIdRef.current === orderId) return;
 
+    const storageKey = `vibe_gcr_optin_${orderId}`;
+    try {
+      if (window.localStorage.getItem(storageKey) === "1") {
+        renderedOrderIdRef.current = orderId;
+        return;
+      }
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+
     let cancelled = false;
     let rendered = false;
 
@@ -46,6 +56,11 @@ export default function GoogleCustomerReviewsOptIn({
 
         rendered = true;
         renderedOrderIdRef.current = orderId;
+        try {
+          window.localStorage.setItem(storageKey, "1");
+        } catch {
+          // Ignore storage errors
+        }
 
         window.gapi.surveyoptin.render({
           merchant_id: GOOGLE_MERCHANT_CENTER_ID,

@@ -27,6 +27,7 @@ import {
   MessageCircleQuestion,
   UserCog,
   Shield,
+  Globe,
   Headset,
   Bell,
   Truck,
@@ -113,6 +114,12 @@ const SECTIONS: NavSection[] = [
         permission: "settings:read",
       },
       { href: ROUTES.adminSeo, label: "SEO Management", icon: Search, permission: "settings:read" },
+      {
+        href: ROUTES.adminGoogleMerchant,
+        label: "Google Merchant",
+        icon: Globe,
+        permission: "products:read",
+      },
     ],
   },
   {

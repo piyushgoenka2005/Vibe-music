@@ -55,6 +55,7 @@ export const ROUTES = {
   adminCms: "/admin/cms",
   adminFooter: "/admin/footer",
   adminSeo: "/admin/seo",
+  adminGoogleMerchant: "/admin/google-merchant",
   adminShipping: "/admin/shipping",
   adminTax: "/admin/tax",
   adminLocalization: "/admin/localization",
