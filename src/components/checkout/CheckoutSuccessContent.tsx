@@ -5,17 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { useAuthStore } from "@/store/authStore";
 import { useCartStore } from "@/store/cartStore";
-import {
-  clearLastCheckoutMode,
-  readLastCheckoutMode,
-  useBuyNowStore,
-} from "@/store/buyNowStore";
+import { clearLastCheckoutMode, readLastCheckoutMode, useBuyNowStore } from "@/store/buyNowStore";
 import { formatOrderIdDisplay } from "@/lib/orderId";
-import {
-  isInvoiceGenerated,
-  isPaymentVerified,
-  isPlacedOrder,
-} from "@/lib/orderPlacement";
+import { isInvoiceGenerated, isPaymentVerified, isPlacedOrder } from "@/lib/orderPlacement";
 import { ROUTES } from "@/lib/routes";
 import { formatCurrencyPrecise } from "@/utils/currency";
 import {
@@ -27,7 +19,42 @@ import { isInvoiceAvailable, withInvoiceReturnTo } from "@/features/invoice/util
 import { getInvoiceDownloadAction } from "@/features/invoice/utils/invoice-actions";
 import { useCheckoutSuccessOrder } from "@/hooks/useCheckoutSuccessOrder";
 import { trackPurchase } from "@/lib/analytics/events";
+import GoogleCustomerReviewsOptIn from "@/components/checkout/GoogleCustomerReviewsOptIn";
 import "@/components/checkout/checkout.css";
+
+const DELIVERY_LEAD_DAYS: Record<string, number> = {
+  overnight: 1,
+  express: 2,
+  standard: 5,
+};
+
+function resolveEstimatedDeliveryDate(
+  shipmentEstimatedDelivery: string | null | undefined,
+  shippingMethod: string | undefined,
+  createdAt: string | undefined,
+): string {
+  if (shipmentEstimatedDelivery) {
+    const parsed = new Date(shipmentEstimatedDelivery);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString().slice(0, 10);
+    }
+  }
+  const days = DELIVERY_LEAD_DAYS[shippingMethod ?? "standard"] ?? 5;
+  const base = createdAt ? new Date(createdAt) : new Date();
+  const baseMs = Number.isNaN(base.getTime()) ? Date.now() : base.getTime();
+  return new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function resolveDeliveryCountryCode(country: string | undefined): string {
+  const normalized = country?.trim().toLowerCase() ?? "";
+  if (!normalized || normalized === "india" || normalized === "in") {
+    return "IN";
+  }
+  if (/^[a-z]{2}$/i.test(normalized)) {
+    return normalized.toUpperCase();
+  }
+  return "IN";
+}
 
 export default function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
@@ -60,8 +87,7 @@ export default function CheckoutSuccessContent() {
 
   useEffect(() => {
     if (!orderId) return;
-    const mode =
-      readCachedCheckoutMode(orderId) ?? readLastCheckoutMode();
+    const mode = readCachedCheckoutMode(orderId) ?? readLastCheckoutMode();
     if (mode === "buyNow") {
       clearBuyNow();
     } else {
@@ -89,9 +115,7 @@ export default function CheckoutSuccessContent() {
   const resumePaymentHref =
     orderId != null
       ? `/orders/${encodeURIComponent(orderId)}/pay${
-          trackingTokenParam
-            ? `?trackingToken=${encodeURIComponent(trackingTokenParam)}`
-            : ""
+          trackingTokenParam ? `?trackingToken=${encodeURIComponent(trackingTokenParam)}` : ""
         }`
       : ROUTES.checkout;
 
@@ -120,9 +144,7 @@ export default function CheckoutSuccessContent() {
     return (
       <div className="checkout-success">
         <h1>Order Confirmation</h1>
-        <p role="alert">
-          {error instanceof Error ? error.message : "Unable to load order"}
-        </p>
+        <p role="alert">{error instanceof Error ? error.message : "Unable to load order"}</p>
         <Link href={trackHref} className="cart-btn cart-btn--checkout">
           Track Order
         </Link>
@@ -156,12 +178,9 @@ export default function CheckoutSuccessContent() {
             …
           </div>
           <div>
-            <h1>
-              {!paymentVerified ? "Payment pending" : "Finalizing your order"}
-            </h1>
+            <h1>{!paymentVerified ? "Payment pending" : "Finalizing your order"}</h1>
             <p className="checkout-success__lead">
-              Order <strong>{formatOrderIdDisplay(order.id)}</strong> is not
-              placed yet.
+              Order <strong>{formatOrderIdDisplay(order.id)}</strong> is not placed yet.
               {!paymentVerified
                 ? " Complete payment to confirm your purchase."
                 : " We are generating your tax invoice — this usually takes a moment."}
@@ -201,6 +220,18 @@ export default function CheckoutSuccessContent() {
 
   return (
     <div className="checkout-success">
+      {order.email ? (
+        <GoogleCustomerReviewsOptIn
+          orderId={order.id}
+          email={order.email}
+          deliveryCountry={resolveDeliveryCountryCode(order.shippingAddress?.country)}
+          estimatedDeliveryDate={resolveEstimatedDeliveryDate(
+            data?.shipment?.estimatedDelivery,
+            order.shippingMethod,
+            order.createdAt,
+          )}
+        />
+      ) : null}
       <div className="checkout-success__hero">
         <div className="checkout-success__icon" aria-hidden="true">
           ✓
@@ -208,9 +239,8 @@ export default function CheckoutSuccessContent() {
         <div>
           <h1>Order confirmed</h1>
           <p className="checkout-success__lead">
-            Thank you for your purchase. Order{" "}
-            <strong>{formatOrderIdDisplay(order.id)}</strong> has been placed
-            successfully.
+            Thank you for your purchase. Order <strong>{formatOrderIdDisplay(order.id)}</strong> has
+            been placed successfully.
           </p>
           <ul className="checkout-success__meta">
             <li>

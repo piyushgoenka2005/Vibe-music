@@ -45,16 +45,19 @@ export async function invalidateCatalogCache(): Promise<void> {
         { revalidateCatalogSnapshot },
         { revalidateHomepageSnapshot },
         { invalidateCacheByPrefix },
+        { notifyMerchantInventoryChanged },
       ] = await Promise.all([
         import("@/lib/server/catalogSnapshotCache"),
         import("@/lib/server/homepageSnapshotCache"),
         import("@/lib/server/redisCache"),
+        import("@/lib/google-merchant/inventory"),
       ]);
 
       await Promise.all([
         revalidateCatalogSnapshot(),
         revalidateHomepageSnapshot(),
         invalidateCacheByPrefix("products"),
+        notifyMerchantInventoryChanged(),
       ]);
     } catch (error) {
       // Never fail a catalog write/delete because cache busting threw.
