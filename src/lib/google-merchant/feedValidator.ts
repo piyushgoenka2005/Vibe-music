@@ -162,6 +162,54 @@ function extractOptionalIdentifiers(
   return { gtin, mpn };
 }
 
+function extractOptionalAttributes(
+  specifications: unknown,
+  detail: unknown,
+): {
+  productHighlights: string[];
+  color?: string;
+  material?: string;
+  shippingWeight?: string;
+} {
+  const highlights: string[] = [];
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const d = detail as Record<string, unknown>;
+    const rawList = Array.isArray(d.highlights)
+      ? d.highlights
+      : Array.isArray(d.inTheBox)
+        ? d.inTheBox
+        : [];
+    for (const entry of rawList) {
+      if (typeof entry === "string" && entry.trim().length > 0) {
+        highlights.push(entry.trim().slice(0, 150));
+        if (highlights.length >= 6) break;
+      }
+    }
+  }
+
+  let color: string | undefined;
+  let material: string | undefined;
+  let shippingWeight: string | undefined;
+
+  if (specifications && typeof specifications === "object" && !Array.isArray(specifications)) {
+    const s = specifications as Record<string, unknown>;
+    const rawColor = s.Color ?? s.color ?? s.Finish ?? s.finish;
+    if (typeof rawColor === "string" && rawColor.trim().length > 0) {
+      color = rawColor.trim().slice(0, 100);
+    }
+    const rawMaterial = s.Material ?? s.material ?? s["Body Material"];
+    if (typeof rawMaterial === "string" && rawMaterial.trim().length > 0) {
+      material = rawMaterial.trim().slice(0, 100);
+    }
+    const rawWeight = s.Weight ?? s.weight ?? s["Shipping Weight"];
+    if (typeof rawWeight === "string" && /^\d+(\.\d+)?\s*(kg|g|lb|oz)$/i.test(rawWeight.trim())) {
+      shippingWeight = rawWeight.trim().toLowerCase();
+    }
+  }
+
+  return { productHighlights: highlights, color, material, shippingWeight };
+}
+
 export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
   items: GoogleMerchantFeedItem[];
   issues: FeedValidationIssue[];
@@ -275,6 +323,10 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
     const salePrice = hasPromo ? `${row.price.toFixed(2)} INR` : undefined;
 
     const { gtin, mpn } = extractOptionalIdentifiers(row.specifications, row.detail);
+    const { productHighlights, color, material, shippingWeight } = extractOptionalAttributes(
+      row.specifications,
+      row.detail,
+    );
     const hasIdentifier = Boolean(gtin || (brand && mpn));
     const productType = row.subcategory?.trim()
       ? `Musical Instruments > ${row.category.trim()} > ${row.subcategory.trim()}`
@@ -300,6 +352,10 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
       identifierExists: hasIdentifier,
       googleProductCategory: mapGoogleProductCategory(row.category, row.subcategory),
       productType,
+      productHighlights,
+      ...(color ? { color } : {}),
+      ...(material ? { material } : {}),
+      ...(shippingWeight ? { shippingWeight } : {}),
     });
   }
 

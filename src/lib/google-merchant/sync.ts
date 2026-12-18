@@ -6,7 +6,7 @@ import type { FeedGenerationReport } from "./types";
 
 export async function runGoogleMerchantFeedSync(actorEmail: string): Promise<FeedGenerationReport> {
   await invalidateGoogleMerchantFeedCache();
-  const { report } = await generateGoogleMerchantFeed();
+  const { report } = await generateGoogleMerchantFeed(actorEmail);
 
   void logAuditEvent({
     action: "google_merchant.feed_sync",

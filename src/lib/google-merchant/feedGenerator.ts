@@ -3,9 +3,10 @@ import "server-only";
 import { prisma, isPostgresConfigured } from "@/lib/db/prisma";
 import { getCached, invalidateCache } from "@/lib/server/redisCache";
 import { validateAndMapFeedProducts, type RawFeedProductRow } from "./feedValidator";
-import type { FeedGenerationReport, GoogleMerchantFeedItem } from "./types";
+import type { FeedGenerationReport, FeedRunHistoryEntry, GoogleMerchantFeedItem } from "./types";
 
 export const GOOGLE_MERCHANT_FEED_CACHE_KEY = "google-merchant-feed-xml";
+const FEED_HISTORY_MENU_HANDLE = "google_merchant_feed_history";
 const FEED_CACHE_TTL_SECONDS = 3600;
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://vibemusic.in").replace(/\/+$/, "");
 const MERCHANT_ID = process.env.GOOGLE_MERCHANT_ID?.trim() || "5935629558";
@@ -42,6 +43,14 @@ export function buildRssFeedXml(items: GoogleMerchantFeedItem[]): string {
       `      <g:identifier_exists>${item.identifierExists ? "yes" : "no"}</g:identifier_exists>`,
       `      <g:google_product_category>${escapeXml(item.googleProductCategory)}</g:google_product_category>`,
       `      <g:product_type>${escapeXml(item.productType)}</g:product_type>`,
+      ...item.productHighlights.map(
+        (h) => `      <g:product_highlight>${escapeXml(h)}</g:product_highlight>`,
+      ),
+      item.color ? `      <g:color>${escapeXml(item.color)}</g:color>` : null,
+      item.material ? `      <g:material>${escapeXml(item.material)}</g:material>` : null,
+      item.shippingWeight
+        ? `      <g:shipping_weight>${escapeXml(item.shippingWeight)}</g:shipping_weight>`
+        : null,
     ].filter(Boolean);
 
     return `    <item>\n${lines.join("\n")}\n    </item>`;
@@ -94,13 +103,79 @@ async function fetchActiveProductsForFeed(): Promise<RawFeedProductRow[]> {
   });
 }
 
-export async function generateGoogleMerchantFeed(): Promise<{
+export function validateXmlSyntax(xml: string): string[] {
+  const errors: string[] = [];
+  if (!xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')) {
+    errors.push("Missing UTF-8 XML 1.0 declaration");
+  }
+  if (!xml.includes('<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">')) {
+    errors.push("Missing RSS 2.0 root element with Google namespace");
+  }
+  const unescapedAmp = xml.match(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g);
+  if (unescapedAmp && unescapedAmp.length > 0) {
+    errors.push(`Found ${unescapedAmp.length} unescaped ampersand(s)`);
+  }
+  if (!xml.endsWith("</rss>")) {
+    errors.push("Missing closing </rss> tag");
+  }
+  return errors;
+}
+
+export async function recordFeedHistory(entry: FeedRunHistoryEntry): Promise<void> {
+  if (!isPostgresConfigured()) return;
+  try {
+    const existing = await prisma.navigationMenu.findUnique({
+      where: { handle: FEED_HISTORY_MENU_HANDLE },
+      select: { description: true },
+    });
+    const prev: FeedRunHistoryEntry[] = existing?.description
+      ? (JSON.parse(existing.description) as FeedRunHistoryEntry[])
+      : [];
+    const next = [entry, ...prev].slice(0, 20);
+    const now = new Date().toISOString();
+    await prisma.navigationMenu.upsert({
+      where: { handle: FEED_HISTORY_MENU_HANDLE },
+      create: {
+        handle: FEED_HISTORY_MENU_HANDLE,
+        name: "Google Merchant Feed History",
+        description: JSON.stringify(next),
+        isActive: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      update: {
+        description: JSON.stringify(next),
+        updatedAt: now,
+      },
+    });
+  } catch {
+    // Non-blocking audit history
+  }
+}
+
+export async function getFeedHistory(): Promise<FeedRunHistoryEntry[]> {
+  if (!isPostgresConfigured()) return [];
+  try {
+    const existing = await prisma.navigationMenu.findUnique({
+      where: { handle: FEED_HISTORY_MENU_HANDLE },
+      select: { description: true },
+    });
+    return existing?.description ? (JSON.parse(existing.description) as FeedRunHistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function generateGoogleMerchantFeed(triggeredBy?: string): Promise<{
   xml: string;
   report: FeedGenerationReport;
 }> {
   const rows = await fetchActiveProductsForFeed();
   const { items, issues, latestUpdatedAt } = validateAndMapFeedProducts(rows);
   const xml = buildRssFeedXml(items);
+  const xmlErrors = validateXmlSyntax(xml);
+  const xmlValid = xmlErrors.length === 0;
+  const now = new Date().toISOString();
 
   const report: FeedGenerationReport = {
     merchantId: MERCHANT_ID,
@@ -108,11 +183,25 @@ export async function generateGoogleMerchantFeed(): Promise<{
     totalEligible: rows.length,
     exportedCount: items.length,
     excludedCount: issues.length,
+    xmlValid,
     issues,
-    xmlErrors: [],
-    lastGeneratedAt: new Date().toISOString(),
+    xmlErrors,
+    lastGeneratedAt: now,
     lastInventoryUpdateAt: latestUpdatedAt,
   };
+
+  if (triggeredBy) {
+    await recordFeedHistory({
+      id: `run-${Date.now()}`,
+      triggeredBy,
+      totalEligible: report.totalEligible,
+      exportedCount: report.exportedCount,
+      excludedCount: report.excludedCount,
+      xmlValid,
+      xmlBytes: Buffer.byteLength(xml, "utf8"),
+      createdAt: now,
+    });
+  }
 
   return { xml, report };
 }

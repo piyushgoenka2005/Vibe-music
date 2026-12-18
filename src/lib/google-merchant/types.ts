@@ -18,6 +18,10 @@ export interface GoogleMerchantFeedItem {
   identifierExists?: boolean;
   googleProductCategory: string;
   productType: string;
+  productHighlights: string[];
+  color?: string;
+  material?: string;
+  shippingWeight?: string;
 }
 
 export interface FeedValidationIssue {
@@ -29,12 +33,24 @@ export interface FeedValidationIssue {
   recommendedAction: string;
 }
 
+export interface FeedRunHistoryEntry {
+  id: string;
+  triggeredBy: string;
+  totalEligible: number;
+  exportedCount: number;
+  excludedCount: number;
+  xmlValid: boolean;
+  xmlBytes: number;
+  createdAt: string;
+}
+
 export interface FeedGenerationReport {
   merchantId: string;
   feedUrl: string;
   totalEligible: number;
   exportedCount: number;
   excludedCount: number;
+  xmlValid: boolean;
   issues: FeedValidationIssue[];
   xmlErrors: string[];
   lastGeneratedAt: string;

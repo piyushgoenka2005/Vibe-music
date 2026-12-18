@@ -51,7 +51,7 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
     );
   }
 
-  const { auth, dataSource, feed } = data;
+  const { auth, dataSource, feed, history } = data;
 
   function downloadErrorCsv() {
     const header = ["Product ID", "SKU", "Attribute", "Severity", "Reason", "Recommended Action"];
@@ -204,10 +204,20 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
         </div>
         <div className="admin-card">
           <p style={{ fontSize: "0.75rem", color: "var(--admin-muted)", margin: 0 }}>
-            Last Generated
+            Last Generated &amp; XML Check
           </p>
-          <p style={{ fontSize: "0.875rem", fontWeight: 600, margin: "0.5rem 0 0" }}>
+          <p style={{ fontSize: "0.875rem", fontWeight: 600, margin: "0.35rem 0 0" }}>
             {formatDate(feed.lastGeneratedAt)}
+          </p>
+          <p
+            style={{
+              fontSize: "0.75rem",
+              margin: "0.25rem 0 0",
+              color: feed.xmlValid ? "#22c55e" : "#ef4444",
+              fontWeight: 600,
+            }}
+          >
+            XML RSS 2.0: {feed.xmlValid ? "PASS (Valid UTF-8)" : `FAIL (${feed.xmlErrors.length})`}
           </p>
         </div>
       </div>
@@ -284,8 +294,74 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
                     </td>
                     <td>{issue.reason}</td>
                     <td style={{ color: "var(--admin-muted)", fontSize: "0.8125rem" }}>
-                      {issue.recommendedAction}
+                      {issue.recommendedAction}{" "}
+                      <a
+                        href={`/admin/products?search=${encodeURIComponent(issue.sku || issue.productId)}`}
+                        style={{ color: "var(--admin-accent)", textDecoration: "underline" }}
+                      >
+                        Fix in Products →
+                      </a>
                     </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Feed Generation & Sync History */}
+      <div className="admin-card" style={{ padding: 0, overflow: "hidden", marginTop: "1.5rem" }}>
+        <div
+          style={{
+            padding: "1rem 1.25rem",
+            borderBottom: "1px solid var(--admin-border)",
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>
+            Feed Generation History ({history.length})
+          </h3>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Triggered By</th>
+                <th>Eligible</th>
+                <th>Exported</th>
+                <th>Excluded</th>
+                <th>XML Check</th>
+                <th>Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: "center", padding: "1.25rem" }}>
+                    Click &ldquo;Sync &amp; Validate Feed&rdquo; to record the first feed run.
+                  </td>
+                </tr>
+              ) : (
+                history.map((run) => (
+                  <tr key={run.id}>
+                    <td>{formatDate(run.createdAt)}</td>
+                    <td>
+                      <code>{run.triggeredBy}</code>
+                    </td>
+                    <td>{run.totalEligible}</td>
+                    <td>{run.exportedCount}</td>
+                    <td>{run.excludedCount}</td>
+                    <td>
+                      <span
+                        className={`admin-badge ${
+                          run.xmlValid ? "admin-badge--success" : "admin-badge--danger"
+                        }`}
+                      >
+                        {run.xmlValid ? "PASS" : "FAIL"}
+                      </span>
+                    </td>
+                    <td>{(run.xmlBytes / 1024).toFixed(1)} KB</td>
                   </tr>
                 ))
               )}
