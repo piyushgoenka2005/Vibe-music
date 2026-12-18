@@ -10,6 +10,7 @@ import FooterAccordion from "@/components/layout/FooterAccordion";
 import FooterSocialIcons from "@/components/layout/FooterSocialIcons";
 import FooterClock from "@/components/layout/FooterClock";
 import FooterProductsPanel from "@/components/layout/FooterProductsPanel";
+import GoogleCustomerReviewsBadge from "@/components/layout/GoogleCustomerReviewsBadge";
 import { buildFooterSections } from "@/components/layout/siteFooterSections";
 import { useToastStore } from "@/store/toastStore";
 import { submitNewsletterToWeb3Forms, isWeb3FormsConfigured } from "@/lib/web3formsClient";
@@ -320,6 +321,7 @@ export default function SiteFooter({ legal }: { legal: PublicLegalInfo }) {
       </footer>
 
       <FooterProductsPanel ref={panelRef} />
+      <GoogleCustomerReviewsBadge />
     </>
   );
 }
