@@ -40,14 +40,13 @@ function gtag(...args: unknown[]): void {
 }
 
 export function grantAnalyticsConsent(): void {
-  const adGranted = isMetaPixelConfigured();
   gtag("consent", "update", {
     analytics_storage: "granted",
-    ad_storage: adGranted ? "granted" : "denied",
-    ad_user_data: adGranted ? "granted" : "denied",
-    ad_personalization: adGranted ? "granted" : "denied",
+    ad_storage: "granted",
+    ad_user_data: "granted",
+    ad_personalization: "granted",
   });
-  if (adGranted) grantMetaConsent();
+  if (isMetaPixelConfigured()) grantMetaConsent();
   notifyAnalyticsConsentGranted();
 }
 

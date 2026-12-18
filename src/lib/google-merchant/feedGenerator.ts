@@ -73,9 +73,10 @@ export async function saveFeedSettings(
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://vibemusic.in").replace(/\/+$/, "");
 const MERCHANT_ID = process.env.GOOGLE_MERCHANT_ID?.trim() || "5935629558";
 
-export function escapeXml(value: string): string {
+export function escapeXml(value: string | null | undefined): string {
+  if (value == null) return "";
   // Strip invalid XML 1.0 control characters before escaping entities
-  const cleaned = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  const cleaned = String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
   return cleaned
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -229,6 +230,37 @@ export async function getFeedHistory(): Promise<FeedRunHistoryEntry[]> {
   } catch {
     return [];
   }
+}
+
+export async function deleteFeedHistory(options: {
+  index?: number;
+  all?: boolean;
+}): Promise<FeedRunHistoryEntry[]> {
+  if (!isPostgresConfigured()) return [];
+  const prev = await getFeedHistory();
+  const next = options.all
+    ? []
+    : typeof options.index === "number" && options.index >= 0 && options.index < prev.length
+      ? prev.filter((_, idx) => idx !== options.index)
+      : prev;
+
+  const now = new Date().toISOString();
+  await prisma.navigationMenu.upsert({
+    where: { handle: FEED_HISTORY_MENU_HANDLE },
+    create: {
+      handle: FEED_HISTORY_MENU_HANDLE,
+      name: "Google Merchant Feed History",
+      description: JSON.stringify(next),
+      isActive: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+    update: {
+      description: JSON.stringify(next),
+      updatedAt: now,
+    },
+  });
+  return next;
 }
 
 export async function getCategoryMappings(): Promise<Record<string, string>> {

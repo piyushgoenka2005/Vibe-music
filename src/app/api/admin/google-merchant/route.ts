@@ -3,6 +3,7 @@ import { requireAdmin, adminErrorResponse } from "@/lib/auth/require-admin";
 import { prisma } from "@/lib/db/prisma";
 import { getGoogleMerchantDiagnostics } from "@/lib/google-merchant/diagnostics";
 import {
+  deleteFeedHistory,
   invalidateGoogleMerchantFeedCache,
   saveCategoryMappings,
   saveFeedSettings,
@@ -82,6 +83,23 @@ export async function PATCH(request: Request) {
     });
     await invalidateGoogleMerchantFeedCache();
     return NextResponse.json({ ok: true });
+  } catch (error) {
+    return adminErrorResponse(error, request);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    await requireAdmin("products:write", request);
+    const url = new URL(request.url);
+    const all = url.searchParams.get("all") === "true";
+    const indexParam = url.searchParams.get("index");
+    const index = indexParam !== null ? Number(indexParam) : undefined;
+    const history = await deleteFeedHistory({
+      all,
+      index: typeof index === "number" && Number.isInteger(index) ? index : undefined,
+    });
+    return NextResponse.json({ ok: true, history });
   } catch (error) {
     return adminErrorResponse(error, request);
   }

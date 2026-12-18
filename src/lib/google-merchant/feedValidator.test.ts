@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildRssFeedXml, escapeXml, validateXmlSyntax } from "./feedGenerator";
 import {
   computeGoogleAvailability,
   mapGoogleCondition,
@@ -91,5 +92,38 @@ describe("Google Merchant feed validator", () => {
     );
     expect(mapGoogleProductCategory("Microphones & Wireless")).toContain("Microphones");
     expect(mapGoogleProductCategory("Studio & Recording")).toContain("Studio & Recording");
+  });
+
+  it("omits salePrice when originalPrice is not greater than price", () => {
+    const { items } = validateAndMapFeedProducts([makeRow({ price: 14999, originalPrice: 14999 })]);
+    expect(items[0]?.price).toBe("14999.00 INR");
+    expect(items[0]?.salePrice).toBeUndefined();
+  });
+
+  it("escapes XML entities, builds valid RSS 2.0 XML, and passes validateXmlSyntax", () => {
+    expect(escapeXml(`Studio & Recording <"Pro"> 'Gear'`)).toBe(
+      "Studio &amp; Recording &lt;&quot;Pro&quot;&gt; &apos;Gear&apos;",
+    );
+
+    const { items } = validateAndMapFeedProducts([
+      makeRow({
+        name: "Studio & Recording Guitar <Pro>",
+        category: "Studio & Recording",
+      }),
+    ]);
+
+    const xml = buildRssFeedXml(items, {
+      feedTitle: "Vibe Music & Co",
+      feedDescription: "Test <Feed>",
+      siteUrl: "https://vibemusic.in",
+    });
+
+    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(xml).toContain('xmlns:g="http://base.google.com/ns/1.0"');
+    expect(xml).toContain("<g:title>Studio &amp; Recording Guitar &lt;Pro&gt;</g:title>");
+    expect(xml).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[\da-fA-F]+;)/);
+
+    const syntaxErrors = validateXmlSyntax(xml);
+    expect(syntaxErrors).toEqual([]);
   });
 });

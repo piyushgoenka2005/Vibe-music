@@ -14,6 +14,27 @@ export default function GoogleAnalyticsScripts() {
 
   return (
     <>
+      <Script id="google-consent-default" strategy="afterInteractive">
+        {`window.dataLayer=window.dataLayer||[];
+function gtag(){dataLayer.push(arguments);}
+window.gtag=gtag;
+gtag('js',new Date());
+// Read stored consent so returning visitors who previously accepted analytics
+// start GRANTED — the default must match the stored choice before GTM/gtag.js
+// processes queued consent updates, otherwise the 'denied' default would
+// overwrite an earlier 'granted' update and block all collection.
+var storedConsent=null;
+try{storedConsent=localStorage.getItem('${ANALYTICS_CONSENT_KEY}');}catch(e){}
+var analyticsState=storedConsent==='granted'?'granted':'denied';
+gtag('consent','default',{
+  analytics_storage:analyticsState,
+  ad_storage:analyticsState,
+  ad_user_data:analyticsState,
+  ad_personalization:analyticsState,
+  wait_for_update:500
+});`}
+      </Script>
+
       {gtmId ? (
         <>
           <Script id="gtm-init" strategy="afterInteractive">
@@ -42,25 +63,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
             strategy="afterInteractive"
           />
           <Script id="ga4-init" strategy="afterInteractive">
-            {`window.dataLayer=window.dataLayer||[];
-function gtag(){dataLayer.push(arguments);}
-window.gtag=gtag;
-gtag('js',new Date());
-// Read stored consent so returning visitors who previously accepted analytics
-// start GRANTED — the default must match the stored choice before gtag.js
-// processes queued consent updates, otherwise the 'denied' default would
-// overwrite an earlier 'granted' update and block all collection.
-var storedConsent=null;
-try{storedConsent=localStorage.getItem('${ANALYTICS_CONSENT_KEY}');}catch(e){}
-var analyticsState=storedConsent==='granted'?'granted':'denied';
-gtag('consent','default',{
-  analytics_storage:analyticsState,
-  ad_storage:'denied',
-  ad_user_data:'denied',
-  ad_personalization:'denied',
-  wait_for_update:500
-});
-gtag('config','${measurementId}',{
+            {`gtag('config','${measurementId}',{
   send_page_view:false,
   anonymize_ip:true,
   allow_google_signals:false,

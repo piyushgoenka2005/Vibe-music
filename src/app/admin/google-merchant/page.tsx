@@ -445,11 +445,32 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
           style={{
             padding: "1rem 1.25rem",
             borderBottom: "1px solid var(--admin-border)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.75rem",
           }}
         >
           <h3 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>
             Feed Generation History ({history.length})
           </h3>
+          {history.length > 0 && (
+            <button
+              type="button"
+              className="btn-admin btn-admin--danger btn-admin--sm"
+              onClick={async () => {
+                const res = await fetch("/api/admin/google-merchant?all=true", {
+                  method: "DELETE",
+                });
+                if (res.ok) {
+                  void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
+                  showToast("All feed history entries deleted.", "success");
+                }
+              }}
+            >
+              Delete All
+            </button>
+          )}
         </div>
         <div style={{ overflowX: "auto" }}>
           <table className="admin-table">
@@ -462,17 +483,18 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
                 <th>Excluded</th>
                 <th>XML Check</th>
                 <th>Size</th>
+                <th style={{ textAlign: "right" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {history.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "1.25rem" }}>
+                  <td colSpan={8} style={{ textAlign: "center", padding: "1.25rem" }}>
                     Click &ldquo;Sync &amp; Validate Feed&rdquo; to record the first feed run.
                   </td>
                 </tr>
               ) : (
-                history.map((run) => (
+                history.map((run, idx) => (
                   <tr key={run.id}>
                     <td>{formatDate(run.createdAt)}</td>
                     <td>
@@ -491,6 +513,25 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
                       </span>
                     </td>
                     <td>{(run.xmlBytes / 1024).toFixed(1)} KB</td>
+                    <td style={{ textAlign: "right" }}>
+                      <button
+                        type="button"
+                        className="btn-admin btn-admin--danger btn-admin--sm"
+                        onClick={async () => {
+                          const res = await fetch(`/api/admin/google-merchant?index=${idx}`, {
+                            method: "DELETE",
+                          });
+                          if (res.ok) {
+                            void queryClient.invalidateQueries({
+                              queryKey: ["admin-google-merchant"],
+                            });
+                            showToast("Feed history entry deleted.", "success");
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
