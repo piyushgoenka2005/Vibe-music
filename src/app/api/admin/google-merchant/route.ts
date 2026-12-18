@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireAdmin, adminErrorResponse } from "@/lib/auth/require-admin";
+import { prisma } from "@/lib/db/prisma";
 import { getGoogleMerchantDiagnostics } from "@/lib/google-merchant/diagnostics";
-import { saveCategoryMappings } from "@/lib/google-merchant/feedGenerator";
+import {
+  invalidateGoogleMerchantFeedCache,
+  saveCategoryMappings,
+  saveFeedSettings,
+} from "@/lib/google-merchant/feedGenerator";
 import { runGoogleMerchantFeedSync } from "@/lib/google-merchant/sync";
 
 export const dynamic = "force-dynamic";
@@ -31,9 +36,52 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     await requireAdmin("products:write", request);
-    const body = (await request.json()) as { categoryMappings?: Record<string, string> };
-    const saved = await saveCategoryMappings(body.categoryMappings ?? {});
-    return NextResponse.json({ ok: true, categoryMappings: saved });
+    const body = (await request.json()) as {
+      categoryMappings?: Record<string, string>;
+      feedSettings?: { channelTitle?: string; channelDescription?: string };
+    };
+    const [savedMappings, savedSettings] = await Promise.all([
+      body.categoryMappings
+        ? saveCategoryMappings(body.categoryMappings)
+        : Promise.resolve(undefined),
+      body.feedSettings ? saveFeedSettings(body.feedSettings) : Promise.resolve(undefined),
+    ]);
+    return NextResponse.json({
+      ok: true,
+      ...(savedMappings ? { categoryMappings: savedMappings } : {}),
+      ...(savedSettings ? { feedSettings: savedSettings } : {}),
+    });
+  } catch (error) {
+    return adminErrorResponse(error, request);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    await requireAdmin("products:write", request);
+    const body = (await request.json()) as {
+      productId: string;
+      price?: number;
+      status?: "active" | "draft";
+    };
+    if (!body.productId) {
+      return NextResponse.json({ error: "productId is required" }, { status: 400 });
+    }
+    const patch: { price?: number; status?: string; updatedAt: string } = {
+      updatedAt: new Date().toISOString(),
+    };
+    if (typeof body.price === "number" && Number.isFinite(body.price) && body.price >= 0) {
+      patch.price = body.price;
+    }
+    if (body.status === "active" || body.status === "draft") {
+      patch.status = body.status;
+    }
+    await prisma.product.update({
+      where: { id: body.productId },
+      data: patch,
+    });
+    await invalidateGoogleMerchantFeedCache();
+    return NextResponse.json({ ok: true });
   } catch (error) {
     return adminErrorResponse(error, request);
   }

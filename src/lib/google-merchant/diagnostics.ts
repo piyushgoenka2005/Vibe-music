@@ -2,7 +2,13 @@ import "server-only";
 
 import { getMerchantApiAuthStatus } from "./authentication";
 import { getMerchantDataSourceConfig } from "./data-sources";
-import { getCachedGoogleMerchantFeed, getCategoryMappings, getFeedHistory } from "./feedGenerator";
+import {
+  getCachedGoogleMerchantFeed,
+  getCategoryMappings,
+  getFeedHistory,
+  getFeedSettings,
+  type GoogleMerchantFeedSettings,
+} from "./feedGenerator";
 import type { FeedGenerationReport, FeedRunHistoryEntry, MerchantApiAuthStatus } from "./types";
 
 export interface GoogleMerchantDiagnostics {
@@ -11,13 +17,15 @@ export interface GoogleMerchantDiagnostics {
   feed: FeedGenerationReport;
   history: FeedRunHistoryEntry[];
   categoryMappings: Record<string, string>;
+  feedSettings: GoogleMerchantFeedSettings;
 }
 
 export async function getGoogleMerchantDiagnostics(): Promise<GoogleMerchantDiagnostics> {
-  const [{ report }, history, categoryMappings] = await Promise.all([
+  const [{ report }, history, categoryMappings, feedSettings] = await Promise.all([
     getCachedGoogleMerchantFeed(),
     getFeedHistory(),
     getCategoryMappings(),
+    getFeedSettings(),
   ]);
   return {
     auth: getMerchantApiAuthStatus(),
@@ -25,5 +33,6 @@ export async function getGoogleMerchantDiagnostics(): Promise<GoogleMerchantDiag
     feed: report,
     history,
     categoryMappings,
+    feedSettings,
   };
 }

@@ -70,6 +70,44 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
     },
   });
 
+  const [channelTitle, setChannelTitle] = useState<string | null>(null);
+  const [channelDescription, setChannelDescription] = useState<string | null>(null);
+  const [quickPrices, setQuickPrices] = useState<Record<string, string>>({});
+
+  const saveFeedSettingsMutation = useMutation({
+    mutationFn: (payload: { channelTitle: string; channelDescription: string }) =>
+      adminMutateJson<{ ok: boolean }>("/api/admin/google-merchant", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedSettings: payload }),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
+      setChannelTitle(null);
+      setChannelDescription(null);
+      showToast("XML channel settings saved and feed regenerated.", "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "Failed to save XML settings", "error");
+    },
+  });
+
+  const quickFixProductMutation = useMutation({
+    mutationFn: (payload: { productId: string; price?: number; status?: "active" | "draft" }) =>
+      adminMutateJson<{ ok: boolean }>("/api/admin/google-merchant", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-google-merchant"] });
+      showToast("Product updated and XML feed refreshed.", "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "Failed to update product", "error");
+    },
+  });
+
   if (isLoading) return <LoadingState />;
   if (isError || !data) {
     return (
@@ -81,7 +119,8 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
     );
   }
 
-  const { auth, dataSource, feed, history, categoryMappings } = data;
+  const { auth, dataSource, feed, history, categoryMappings, feedSettings } = data;
+  const isXmlValid = feed.xmlValid ?? (feed.xmlErrors?.length ?? 0) === 0;
 
   function downloadErrorCsv() {
     const header = ["Product ID", "SKU", "Attribute", "Severity", "Reason", "Recommended Action"];
@@ -253,11 +292,11 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
             style={{
               fontSize: "0.75rem",
               margin: "0.25rem 0 0",
-              color: feed.xmlValid ? "#22c55e" : "#ef4444",
+              color: isXmlValid ? "#22c55e" : "#ef4444",
               fontWeight: 600,
             }}
           >
-            XML RSS 2.0: {feed.xmlValid ? "PASS (Valid UTF-8)" : `FAIL (${feed.xmlErrors.length})`}
+            XML RSS 2.0: {isXmlValid ? "PASS (Valid UTF-8)" : `FAIL (${feed.xmlErrors.length})`}
           </p>
         </div>
       </div>
@@ -341,6 +380,56 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
                       >
                         Fix in Products →
                       </a>
+                      {canWrite && issue.attribute === "price" && (
+                        <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.4rem" }}>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            className="admin-input"
+                            style={{ width: "90px", padding: "0.2rem 0.4rem", fontSize: "0.75rem" }}
+                            placeholder="₹ Price"
+                            value={quickPrices[issue.productId] ?? ""}
+                            onChange={(e) =>
+                              setQuickPrices((prev) => ({
+                                ...prev,
+                                [issue.productId]: e.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn--primary"
+                            style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}
+                            disabled={
+                              quickFixProductMutation.isPending ||
+                              !(Number(quickPrices[issue.productId]) > 0)
+                            }
+                            onClick={() =>
+                              quickFixProductMutation.mutate({
+                                productId: issue.productId,
+                                price: Number(quickPrices[issue.productId]),
+                              })
+                            }
+                          >
+                            Save ₹
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn--secondary"
+                            style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}
+                            disabled={quickFixProductMutation.isPending}
+                            onClick={() =>
+                              quickFixProductMutation.mutate({
+                                productId: issue.productId,
+                                status: "draft",
+                              })
+                            }
+                          >
+                            Set Draft
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -409,6 +498,60 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
           </table>
         </div>
       </div>
+      {/* Editable XML Feed Channel Settings */}
+      <div className="admin-card" style={{ marginTop: "1.5rem" }}>
+        <h3 style={{ margin: "0 0 0.35rem", fontSize: "0.9375rem", fontWeight: 700 }}>
+          XML Feed Channel Settings
+        </h3>
+        <p style={{ fontSize: "0.8125rem", color: "var(--admin-muted)", margin: "0 0 1rem" }}>
+          Customize the RSS 2.0 &lt;channel&gt; metadata published at{" "}
+          <code>/api/google-merchant/feed.xml</code>.
+        </p>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <input
+            type="text"
+            className="admin-input"
+            style={{ flex: "1 1 220px", fontSize: "0.8125rem" }}
+            placeholder="Channel Title"
+            value={channelTitle ?? feedSettings?.channelTitle ?? "Vibe Music Product Feed"}
+            disabled={!canWrite}
+            onChange={(e) => setChannelTitle(e.target.value)}
+          />
+          <input
+            type="text"
+            className="admin-input"
+            style={{ flex: "2 1 320px", fontSize: "0.8125rem" }}
+            placeholder="Channel Description"
+            value={
+              channelDescription ??
+              feedSettings?.channelDescription ??
+              "Vibe Music India Product Catalogue"
+            }
+            disabled={!canWrite}
+            onChange={(e) => setChannelDescription(e.target.value)}
+          />
+          {canWrite && (
+            <button
+              type="button"
+              className="admin-btn admin-btn--primary"
+              disabled={saveFeedSettingsMutation.isPending}
+              onClick={() =>
+                saveFeedSettingsMutation.mutate({
+                  channelTitle:
+                    channelTitle ?? feedSettings?.channelTitle ?? "Vibe Music Product Feed",
+                  channelDescription:
+                    channelDescription ??
+                    feedSettings?.channelDescription ??
+                    "Vibe Music India Product Catalogue",
+                })
+              }
+            >
+              {saveFeedSettingsMutation.isPending ? "Saving…" : "Save XML Settings"}
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Editable Google Category Mapping Overrides */}
       <div className="admin-card" style={{ marginTop: "1.5rem" }}>
         <h3 style={{ margin: "0 0 0.35rem", fontSize: "0.9375rem", fontWeight: 700 }}>

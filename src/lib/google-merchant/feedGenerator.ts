@@ -9,7 +9,67 @@ export const GOOGLE_MERCHANT_FEED_CACHE_KEY = "google-merchant-feed-xml";
 const GOOGLE_MERCHANT_LAST_VALID_CACHE_KEY = "google-merchant-feed-xml-last-valid";
 const FEED_HISTORY_MENU_HANDLE = "google_merchant_feed_history";
 const CATEGORY_MAP_MENU_HANDLE = "google_merchant_category_map";
+const FEED_SETTINGS_MENU_HANDLE = "google_merchant_feed_settings";
 const FEED_CACHE_TTL_SECONDS = 3600;
+
+export interface GoogleMerchantFeedSettings {
+  channelTitle: string;
+  channelDescription: string;
+}
+
+const DEFAULT_FEED_SETTINGS: GoogleMerchantFeedSettings = {
+  channelTitle: "Vibe Music Product Feed",
+  channelDescription: "Vibe Music India Product Catalogue",
+};
+
+export async function getFeedSettings(): Promise<GoogleMerchantFeedSettings> {
+  if (!isPostgresConfigured()) return DEFAULT_FEED_SETTINGS;
+  try {
+    const existing = await prisma.navigationMenu.findUnique({
+      where: { handle: FEED_SETTINGS_MENU_HANDLE },
+      select: { description: true },
+    });
+    if (!existing?.description) return DEFAULT_FEED_SETTINGS;
+    const parsed = JSON.parse(existing.description) as Partial<GoogleMerchantFeedSettings>;
+    return {
+      channelTitle: parsed.channelTitle?.trim() || DEFAULT_FEED_SETTINGS.channelTitle,
+      channelDescription:
+        parsed.channelDescription?.trim() || DEFAULT_FEED_SETTINGS.channelDescription,
+    };
+  } catch {
+    return DEFAULT_FEED_SETTINGS;
+  }
+}
+
+export async function saveFeedSettings(
+  settings: Partial<GoogleMerchantFeedSettings>,
+): Promise<GoogleMerchantFeedSettings> {
+  const current = await getFeedSettings();
+  const next: GoogleMerchantFeedSettings = {
+    channelTitle: settings.channelTitle?.trim() || current.channelTitle,
+    channelDescription: settings.channelDescription?.trim() || current.channelDescription,
+  };
+  if (isPostgresConfigured()) {
+    const now = new Date().toISOString();
+    await prisma.navigationMenu.upsert({
+      where: { handle: FEED_SETTINGS_MENU_HANDLE },
+      create: {
+        handle: FEED_SETTINGS_MENU_HANDLE,
+        name: "Google Merchant Feed Settings",
+        description: JSON.stringify(next),
+        isActive: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      update: {
+        description: JSON.stringify(next),
+        updatedAt: now,
+      },
+    });
+  }
+  await invalidateGoogleMerchantFeedCache();
+  return next;
+}
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://vibemusic.in").replace(/\/+$/, "");
 const MERCHANT_ID = process.env.GOOGLE_MERCHANT_ID?.trim() || "5935629558";
 
@@ -24,7 +84,10 @@ export function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
-export function buildRssFeedXml(items: GoogleMerchantFeedItem[]): string {
+export function buildRssFeedXml(
+  items: GoogleMerchantFeedItem[],
+  settings: GoogleMerchantFeedSettings = DEFAULT_FEED_SETTINGS,
+): string {
   const itemBlocks = items.map((item) => {
     const lines = [
       `      <g:id>${escapeXml(item.id)}</g:id>`,
@@ -62,9 +125,9 @@ export function buildRssFeedXml(items: GoogleMerchantFeedItem[]): string {
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">`,
     `  <channel>`,
-    `    <title>Vibe Music Product Feed</title>`,
+    `    <title>${escapeXml(settings.channelTitle)}</title>`,
     `    <link>${escapeXml(SITE_URL)}</link>`,
-    `    <description>Vibe Music India Product Catalogue</description>`,
+    `    <description>${escapeXml(settings.channelDescription)}</description>`,
     ...itemBlocks,
     `  </channel>`,
     `</rss>`,
@@ -218,12 +281,13 @@ export async function generateGoogleMerchantFeed(triggeredBy?: string): Promise<
   xml: string;
   report: FeedGenerationReport;
 }> {
-  const [rows, categoryOverrides] = await Promise.all([
+  const [rows, categoryOverrides, feedSettings] = await Promise.all([
     fetchActiveProductsForFeed(),
     getCategoryMappings(),
+    getFeedSettings(),
   ]);
   const { items, issues, latestUpdatedAt } = validateAndMapFeedProducts(rows, categoryOverrides);
-  const xml = buildRssFeedXml(items);
+  const xml = buildRssFeedXml(items, feedSettings);
   const xmlErrors = validateXmlSyntax(xml);
   const xmlValid = xmlErrors.length === 0;
   const now = new Date().toISOString();
