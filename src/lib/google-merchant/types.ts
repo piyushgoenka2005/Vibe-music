@@ -23,7 +23,10 @@ export interface GoogleMerchantFeedItem {
 export interface FeedValidationIssue {
   productId: string;
   sku: string;
+  attribute: string;
+  severity: "critical" | "warning";
   reason: string;
+  recommendedAction: string;
 }
 
 export interface FeedGenerationReport {

@@ -65,23 +65,46 @@ export function computeGoogleAvailability(row: {
 
 export function mapGoogleProductCategory(category: string, subcategory?: string): string {
   const text = `${category} ${subcategory ?? ""}`.toLowerCase();
-  if (/guitar|ukulele|bass/.test(text)) {
-    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > String Instruments > Guitars";
+
+  // Specific accessories & pro audio must match before broad instrument keywords (e.g. "Guitar Amplifier")
+  if (/amplifier|\bamp\b/.test(text)) {
+    return "Electronics > Audio > Audio Components > Audio Amplifiers";
   }
-  if (/piano|keyboard|synth/.test(text)) {
-    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > Keyboards";
+  if (/stand|rack|mount/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instrument & Orchestra Accessories";
   }
-  if (/drum|percussion|cymbal|stick/.test(text)) {
-    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > Percussion";
+  if (/\bcables?\b|\bcords?\b|\bconnectors?\b|\badapters?\b/.test(text)) {
+    return "Electronics > Electronics Accessories > Cables";
   }
-  if (/violin|cello|viola|string/.test(text)) {
-    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > String Instruments";
+  if (/case|gig bag|\bbag\b/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instrument & Orchestra Accessories > Instrument Cases & Gig Bags";
+  }
+  if (/headphone|earphone|in-ear/.test(text)) {
+    return "Electronics > Audio > Audio Components > Headphones & Headsets > Headphones";
+  }
+  if (/mixer|console/.test(text)) {
+    return "Electronics > Audio > Studio & Recording Equipment > Audio Mixers";
   }
   if (/mic|microphone/.test(text)) {
     return "Electronics > Audio > Audio Components > Microphones";
   }
-  if (/studio|interface|monitor|mixer|audio|amp|speaker|headphone/.test(text)) {
+  if (/speaker|pa system|monitor|interface|recorder|recording|studio/.test(text)) {
     return "Electronics > Audio > Studio & Recording Equipment";
+  }
+  if (/pedal|effect|tuner|capo|pick|strap|string/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instrument & Orchestra Accessories";
+  }
+  if (/cymbal|drumstick|drum|percussion|clap/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > Percussion";
+  }
+  if (/midi|controller|piano|keyboard|synth/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > Keyboards";
+  }
+  if (/guitar|ukulele|bass/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > String Instruments > Guitars";
+  }
+  if (/violin|cello|viola/.test(text)) {
+    return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments > String Instruments";
   }
   return "Arts & Entertainment > Hobbies & Creative Arts > Musical Instruments";
 }
@@ -125,9 +148,14 @@ function extractOptionalIdentifiers(
     if (!gtin && typeof rawGtin === "string" && /^\d{8,14}$/.test(rawGtin.trim())) {
       gtin = rawGtin.trim();
     }
-    const rawMpn = src.mpn ?? src.MPN ?? src.modelNumber ?? src.partNumber;
-    if (!mpn && typeof rawMpn === "string" && rawMpn.trim().length > 0) {
-      mpn = rawMpn.trim().slice(0, 70);
+    const rawMpn =
+      src.mpn ?? src.MPN ?? src.modelNumber ?? src.partNumber ?? src.Model ?? src.model;
+    if (!mpn && typeof rawMpn === "string") {
+      const cleaned = rawMpn.trim();
+      // Do not treat internal VM-* SKUs as manufacturer part numbers
+      if (cleaned.length > 0 && !/^VM-/i.test(cleaned)) {
+        mpn = cleaned.slice(0, 70);
+      }
     }
   }
 
@@ -151,40 +179,89 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
     }
 
     if (row.status !== "active") {
-      issues.push({ productId: row.id, sku: row.sku, reason: `Inactive status (${row.status})` });
+      issues.push({
+        productId: row.id,
+        sku: row.sku,
+        attribute: "status",
+        severity: "warning",
+        reason: `Inactive status (${row.status})`,
+        recommendedAction: "Publish product in Admin → Products if ready for sale.",
+      });
       continue;
     }
 
     const feedId = (row.sku || row.id).trim();
     const title = row.name?.trim();
     if (!feedId || !title) {
-      issues.push({ productId: row.id, sku: row.sku, reason: "Missing SKU/ID or product title" });
+      issues.push({
+        productId: row.id,
+        sku: row.sku,
+        attribute: !feedId ? "sku" : "title",
+        severity: "critical",
+        reason: "Missing SKU/ID or product title",
+        recommendedAction: "Set a valid SKU and product title in Admin → Products.",
+      });
       continue;
     }
 
     if (!row.slug?.trim()) {
-      issues.push({ productId: row.id, sku: feedId, reason: "Missing product slug" });
+      issues.push({
+        productId: row.id,
+        sku: feedId,
+        attribute: "link",
+        severity: "critical",
+        reason: "Missing product slug",
+        recommendedAction: "Add a canonical URL slug in Admin → Products.",
+      });
       continue;
     }
 
     const link = `${SITE_URL}/product/${encodeURIComponent(row.slug.trim())}`;
     if (seenIds.has(feedId)) {
-      issues.push({ productId: row.id, sku: feedId, reason: `Duplicate SKU/ID (${feedId})` });
+      issues.push({
+        productId: row.id,
+        sku: feedId,
+        attribute: "id",
+        severity: "critical",
+        reason: `Duplicate SKU/ID (${feedId})`,
+        recommendedAction: "Assign a unique SKU to each product.",
+      });
       continue;
     }
     if (seenLinks.has(link)) {
-      issues.push({ productId: row.id, sku: feedId, reason: `Duplicate product URL (${link})` });
+      issues.push({
+        productId: row.id,
+        sku: feedId,
+        attribute: "link",
+        severity: "critical",
+        reason: `Duplicate product URL (${link})`,
+        recommendedAction: "Ensure each product has a unique URL slug.",
+      });
       continue;
     }
 
     if (!Number.isFinite(row.price) || row.price <= 0) {
-      issues.push({ productId: row.id, sku: feedId, reason: "Invalid or non-positive price" });
+      issues.push({
+        productId: row.id,
+        sku: feedId,
+        attribute: "price",
+        severity: "critical",
+        reason: "Invalid or non-positive price (Coming Soon / ₹0)",
+        recommendedAction: "Set a positive INR selling price or keep draft until priced.",
+      });
       continue;
     }
 
     const imageLink = resolveAbsoluteAssetUrl(row.image);
     if (!imageLink) {
-      issues.push({ productId: row.id, sku: feedId, reason: "Missing product image URL" });
+      issues.push({
+        productId: row.id,
+        sku: feedId,
+        attribute: "image_link",
+        severity: "critical",
+        reason: "Missing product image URL",
+        recommendedAction: "Upload a primary product image in Admin → Products.",
+      });
       continue;
     }
 
@@ -198,6 +275,7 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
     const salePrice = hasPromo ? `${row.price.toFixed(2)} INR` : undefined;
 
     const { gtin, mpn } = extractOptionalIdentifiers(row.specifications, row.detail);
+    const hasIdentifier = Boolean(gtin || (brand && mpn));
     const productType = row.subcategory?.trim()
       ? `Musical Instruments > ${row.category.trim()} > ${row.subcategory.trim()}`
       : `Musical Instruments > ${row.category.trim()}`;
@@ -219,7 +297,7 @@ export function validateAndMapFeedProducts(rows: RawFeedProductRow[]): {
       brand: brand.slice(0, 70),
       gtin,
       mpn,
-      identifierExists: !gtin && !mpn ? false : undefined,
+      identifierExists: hasIdentifier,
       googleProductCategory: mapGoogleProductCategory(row.category, row.subcategory),
       productType,
     });

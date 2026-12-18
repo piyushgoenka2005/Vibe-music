@@ -47,10 +47,17 @@ describe("Google Merchant feed validator", () => {
       condition: "new",
       brand: "Hertz",
       mpn: "HZ-STMP",
+      identifierExists: true,
       link: "https://vibemusic.in/product/hertz-hz-stmp",
       imageLink: "https://vibemusic.in/images/hz-stmp.webp",
       additionalImageLinks: ["https://vibemusic.in/images/hz-stmp-side.webp"],
     });
+  });
+
+  it("extracts Model from specifications as MPN and sets identifierExists=true", () => {
+    const { items } = validateAndMapFeedProducts([makeRow({ specifications: { Model: "ACM18" } })]);
+    expect(items[0]?.mpn).toBe("ACM18");
+    expect(items[0]?.identifierExists).toBe(true);
   });
 
   it("computes out_of_stock when reserved stock consumes available stock", () => {
@@ -76,8 +83,12 @@ describe("Google Merchant feed validator", () => {
     expect(issues).toHaveLength(3);
   });
 
-  it("maps open-box condition to refurbished and categorizes pro audio", () => {
+  it("maps open-box condition to refurbished and categorizes amplifiers, stands & pro audio", () => {
     expect(mapGoogleCondition("open-box")).toBe("refurbished");
+    expect(mapGoogleProductCategory("Guitars", "GUITAR AMPLIFIER")).toContain("Amplifiers");
+    expect(mapGoogleProductCategory("Cables, Cases & Accessories", "Keyboard Stand")).toContain(
+      "Accessories",
+    );
     expect(mapGoogleProductCategory("Microphones & Wireless")).toContain("Microphones");
     expect(mapGoogleProductCategory("Studio & Recording")).toContain("Studio & Recording");
   });

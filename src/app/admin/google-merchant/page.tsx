@@ -1,7 +1,14 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, ExternalLink, CheckCircle2, AlertTriangle, ShoppingBag } from "lucide-react";
+import {
+  RefreshCw,
+  ExternalLink,
+  CheckCircle2,
+  AlertTriangle,
+  ShoppingBag,
+  Download,
+} from "lucide-react";
 import AdminGuard from "@/components/admin/AdminGuard";
 import AdminShell from "@/components/admin/AdminShell";
 import { LoadingState, formatDate } from "@/components/admin/AdminUi";
@@ -45,6 +52,28 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
   }
 
   const { auth, dataSource, feed } = data;
+
+  function downloadErrorCsv() {
+    const header = ["Product ID", "SKU", "Attribute", "Severity", "Reason", "Recommended Action"];
+    const rows = feed.issues.map((i) => [
+      i.productId,
+      i.sku,
+      i.attribute,
+      i.severity,
+      i.reason,
+      i.recommendedAction,
+    ]);
+    const csv = [header, ...rows]
+      .map((cols) => cols.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `google-merchant-issues-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="admin-page">
@@ -191,13 +220,27 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
             borderBottom: "1px solid var(--admin-border)",
             display: "flex",
             alignItems: "center",
-            gap: "0.5rem",
+            justifyContent: "space-between",
+            gap: "0.75rem",
+            flexWrap: "wrap",
           }}
         >
-          <AlertTriangle size={16} />
-          <h3 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>
-            Feed Validation Issues ({feed.issues.length})
-          </h3>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <AlertTriangle size={16} />
+            <h3 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>
+              Feed Validation Issues ({feed.issues.length})
+            </h3>
+          </div>
+          {feed.issues.length > 0 && (
+            <button
+              type="button"
+              className="admin-btn admin-btn--secondary"
+              style={{ padding: "0.35rem 0.7rem", fontSize: "0.8125rem" }}
+              onClick={downloadErrorCsv}
+            >
+              <Download size={14} /> Download Error Report (CSV)
+            </button>
+          )}
         </div>
         <div style={{ overflowX: "auto" }}>
           <table className="admin-table">
@@ -205,13 +248,16 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
               <tr>
                 <th>Product ID</th>
                 <th>SKU</th>
+                <th>Attribute</th>
+                <th>Severity</th>
                 <th>Exclusion Reason</th>
+                <th>Recommended Action</th>
               </tr>
             </thead>
             <tbody>
               {feed.issues.length === 0 ? (
                 <tr>
-                  <td colSpan={3} style={{ textAlign: "center", padding: "1.5rem" }}>
+                  <td colSpan={6} style={{ textAlign: "center", padding: "1.5rem" }}>
                     All eligible active products passed validation.
                   </td>
                 </tr>
@@ -222,7 +268,24 @@ function GoogleMerchantContent({ canWrite }: { canWrite: boolean }) {
                       <code>{issue.productId}</code>
                     </td>
                     <td>{issue.sku || "—"}</td>
+                    <td>
+                      <code>{issue.attribute}</code>
+                    </td>
+                    <td>
+                      <span
+                        className={`admin-badge ${
+                          issue.severity === "critical"
+                            ? "admin-badge--danger"
+                            : "admin-badge--warning"
+                        }`}
+                      >
+                        {issue.severity}
+                      </span>
+                    </td>
                     <td>{issue.reason}</td>
+                    <td style={{ color: "var(--admin-muted)", fontSize: "0.8125rem" }}>
+                      {issue.recommendedAction}
+                    </td>
                   </tr>
                 ))
               )}

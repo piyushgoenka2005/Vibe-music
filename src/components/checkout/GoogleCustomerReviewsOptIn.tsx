@@ -68,6 +68,7 @@ export default function GoogleCustomerReviewsOptIn({
           email,
           delivery_country: deliveryCountry || "IN",
           estimated_delivery_date: estimatedDeliveryDate,
+          opt_in_style: "CENTER_DIALOG",
         });
       });
     };
@@ -77,7 +78,9 @@ export default function GoogleCustomerReviewsOptIn({
     const scriptId = "google-customer-reviews-script";
     let script = document.getElementById(scriptId) as HTMLScriptElement | null;
 
-    if (!script) {
+    if (window.gapi) {
+      renderOptIn();
+    } else if (!script) {
       script = document.createElement("script");
       script.id = scriptId;
       script.src = "https://apis.google.com/js/platform.js?onload=renderOptIn";
@@ -87,12 +90,13 @@ export default function GoogleCustomerReviewsOptIn({
         // Non-blocking: customer confirmation remains unaffected if script is blocked
       };
       document.body.appendChild(script);
-    } else if (window.gapi) {
-      renderOptIn();
+    } else {
+      script.addEventListener("load", renderOptIn, { once: true });
     }
 
     return () => {
       cancelled = true;
+      script?.removeEventListener("load", renderOptIn);
       if (window.renderOptIn === renderOptIn) {
         delete window.renderOptIn;
       }

@@ -39,9 +39,7 @@ export function buildRssFeedXml(items: GoogleMerchantFeedItem[]): string {
       `      <g:brand>${escapeXml(item.brand)}</g:brand>`,
       item.gtin ? `      <g:gtin>${escapeXml(item.gtin)}</g:gtin>` : null,
       item.mpn ? `      <g:mpn>${escapeXml(item.mpn)}</g:mpn>` : null,
-      item.identifierExists === false
-        ? `      <g:identifier_exists>no</g:identifier_exists>`
-        : null,
+      `      <g:identifier_exists>${item.identifierExists ? "yes" : "no"}</g:identifier_exists>`,
       `      <g:google_product_category>${escapeXml(item.googleProductCategory)}</g:google_product_category>`,
       `      <g:product_type>${escapeXml(item.productType)}</g:product_type>`,
     ].filter(Boolean);
